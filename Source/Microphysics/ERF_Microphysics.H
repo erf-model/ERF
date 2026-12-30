@@ -95,6 +95,12 @@ public:
     /*! \brief get the number of moisture model variables */
     virtual int Get_Qmoist_Size (const int&) = 0;
 
+    /*! \brief the moisture model variable (Get_Qmoist_Ptr) that holds tag set a_tag's share
+     *         of a surface precipitation accumulator (a_kind, MoistureTagAccum), or -1 if
+     *         the scheme keeps none */
+    virtual int Get_Moisture_Tag_Accum_Index (const int& /*lev*/, int /*a_kind*/, int /*a_tag*/) const
+    { return -1; }
+
     /*! \brief get the number of  microphysics conserved moist (water-related) state variables */
     virtual int Get_Qstate_Moist_Size () = 0;
 
@@ -107,11 +113,18 @@ public:
     /*! \brief Whether a Q-state offset is a projection rather than host-transported state. */
     virtual bool Qstate_Is_Diagnostic (int /*q*/) const { return false; }
 
-    /*! \brief get total number of conserved state variables */
+    /*! \brief get total number of conserved state variables: the scheme's own (moist and
+               non-moist) and the moisture tags that follow them (erf.moisture_tags) */
     inline int Get_Qstate_Size ()
     {
-        return Get_Qstate_Moist_Size() + Get_Qstate_NonMoist_Size();
+        return Get_Qstate_Moist_Size() + Get_Qstate_NonMoist_Size() + m_qstate_tag_size;
     }
+
+    /*! \brief get the number of moisture tag components, which follow the scheme's own */
+    int Get_Qstate_Tag_Size () const { return m_qstate_tag_size; }
+
+    /*! \brief set the number of moisture tag components (ERF::initializeMicrophysics) */
+    void Set_Qstate_Tag_Size (int a_n) { m_qstate_tag_size = a_n; }
 
     /*! \brief get the indices and names of moisture model variables for restart
                at a given level */
@@ -167,5 +180,7 @@ public:
     }
 private:
 
+    //! Number of moisture tag components after the scheme's own (0 without erf.moisture_tags)
+    int m_qstate_tag_size = 0;
 };
 #endif

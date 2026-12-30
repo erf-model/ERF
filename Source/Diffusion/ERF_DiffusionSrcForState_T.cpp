@@ -150,6 +150,11 @@ DiffusionSrcForState_T (const Box& bx, const Box& domain,
             flux_policy.diagnostic.enabled = true;
             flux_policy.diagnostic.write_on_surface = true;
             flux_policy.diagnostic.z = qfx2_z;
+        } else if (native_policy.qv_tag >= 0) {
+            // A tag of the water vapor: its share of the vapor's surface flux
+            flux_policy.prescribed.use_z_on_side = true;
+            flux_policy.prescribed.z = Array4<const Real>(qfx1_z);
+            flux_policy.prescribed.z_comp = 1 + native_policy.qv_tag;
         }
 
         BuildScalarDiffusionFluxes_T(
@@ -182,7 +187,7 @@ DiffusionSrcForState_T (const Box& bx, const Box& domain,
         // of Gz; the terrain-adjusted ghost cells only approximate that, so on sloping terrain
         // building Gz from them moved the scalar through the wall (erf-model/ERF#4330).
         const bool suppress_lower_z_flux = SurfLayer_zlo
-            ? !(native_policy.is_theta || native_policy.is_q1)
+            ? !(native_policy.is_theta || native_policy.is_q1 || native_policy.qv_tag >= 0)
             : (bc_ptr_h[native_policy.bc_comp].lo(2) == ERFBCType::foextrap);
         const bool suppress_upper_z_flux =
             !SurfLayer_zhi && (bc_ptr_h[native_policy.bc_comp].hi(2) == ERFBCType::foextrap);

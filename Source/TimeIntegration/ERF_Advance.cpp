@@ -520,6 +520,11 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
         }
     }
 
+    // Moisture tags: the water of the source regions takes their labels, that of the sinks loses them
+    if (moisture_tags) {
+        moisture_tags->apply_sources_and_sinks(S_new, geom[lev], geom[0], z_phys_cc[lev].get());
+    }
+
     // The heating at fixed rho of this step, which the dycore will spread over the next one
     if (mp_preview_at(lev)) {
         set_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);

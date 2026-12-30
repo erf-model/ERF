@@ -5476,6 +5476,53 @@ List of Parameters
 | **erf.micro_diag_store**          | which WSM6 forensic diagnostic quantities are stored     | List of Strings      | standing         |
 +-----------------------------------+----------------------------------------------------------+----------------------+------------------+
 
+.. _inputs-moisture-tags:
+
+Moisture tags
+-------------
+
+Water tagged by where it came from (see :ref:`sec:MoistureTags`). Each name in
+``erf.moisture_tags.names`` is a tag set; ``<tag>`` below stands for one of them. The tags
+of species ``q`` in set ``<tag>`` are plotted as ``tr_<q>_<tag>`` (``tr_qv_<tag>``,
+``tr_qc_<tag>``, ``tr_qr_<tag>``, ...), and each set's share of the surface precipitation
+accumulations as ``tr_<accum>_<tag>`` (``tr_rain_accum_<tag>`` and, with ``WSM6``,
+``tr_snow_accum_<tag>``, ``tr_graupel_accum_<tag>`` and ``tr_precip_accum_<tag>``). The tags run with ``erf.moisture_model =
+MoistNoCondensation``, ``Kessler``, ``Kessler_NoRain`` or ``WSM6`` (its C++ scheme) for now;
+see :ref:`sec:MoistureTags`
+for the other setups they do not support yet.
+
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+| Parameter                                     | Definition                                          | Acceptable Values    | Default          |
++===============================================+=====================================================+======================+==================+
+| **erf.moisture_tags.names**                   | names of the tag sets; none turns the tags off      | List of Strings      | None             |
+|                                               | (letters, digits and _)                             |                      |                  |
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+| **erf.moisture_tags.<tag>.initial**           | all the water at the start of a run (not a restart) | Boolean              | false            |
+|                                               | carries this tag; one tag set at most               |                      |                  |
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+| **erf.moisture_tags.<tag>.boundary_inflow**   | the water that comes in through the lateral         | Boolean              | false            |
+|                                               | boundaries carries this tag; one tag set at most    |                      |                  |
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+| **erf.moisture_tags.<tag>.boundary_width**    | width, in level-0 cells, of the band along the      | Integer >= 0         | erf.real_width   |
+|                                               | non-periodic lateral sides whose water takes the    |                      | with real-data   |
+|                                               | inflow tag at every step; only with                 |                      | boundaries, 0    |
+|                                               | boundary_inflow                                     |                      | otherwise        |
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+| **erf.moisture_tags.<tag>.source_boxes**      | boxes, six numbers each (xlo ylo zlo xhi yhi zhi,   | Reals, a multiple    | None             |
+|                                               | in m; z is the height of the cell center), whose    | of six               |                  |
+|                                               | water takes this tag at every step                  |                      |                  |
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+| **erf.moisture_tags.<tag>.sink_boxes**        | boxes, as source_boxes, whose water loses this tag  | Reals, a multiple    | None             |
+|                                               | at every step                                       | of six               |                  |
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+| **erf.moisture_tags.<tag>.surface**           | the water vapor evaporated from this surface        | none, all, land,     | none             |
+|                                               | carries this tag (land and water from the land      | water                | (all with        |
+|                                               | mask); needs zlo.type = surface_layer               |                      | surface_boxes)   |
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+| **erf.moisture_tags.<tag>.surface_boxes**     | limit the surface source to these boxes, four       | Reals, a multiple    | None             |
+|                                               | numbers each (xlo ylo xhi yhi, in m)                | of four              |                  |
++-----------------------------------------------+-----------------------------------------------------+----------------------+------------------+
+
 SBM inputs
 ----------
 

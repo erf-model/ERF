@@ -119,8 +119,13 @@
                         const auto& l_bc_neumann_vals_d = moist_bc_neumann_vals[n];
 
                         const bool is_q1 = (m_comp == RhoQ1_comp);
-                        const Array4<const Real>& mfx_z = (is_q1 && Q1fx3) ? Q1fx3->const_array(mfi)
-                                                                           : Array4<const Real> {};
+                        // A tag of the water vapor takes its share of the vapor's surface flux,
+                        // component 1 + its tag set (MoistureTags::split_surface_moisture_flux)
+                        const int qv_tag = solverChoice.diffChoice.qv_tag_set(m_comp);
+                        const Array4<const Real> mfx_z =
+                            (is_q1 && Q1fx3) ? Q1fx3->const_array(mfi) :
+                            (qv_tag >= 0 && Q1fx3) ? Array4<const Real>(Q1fx3->const_array(mfi), 1 + qv_tag, 1)
+                                                   : Array4<const Real> {};
                         if (l_use_stretched_dz) {
                             ImplicitDiffForStateLU_S(bx, fine_geom.Domain(), level, m_comp,
                                                      slow_dt, l_bc_neumann_vals_d, cell_data,

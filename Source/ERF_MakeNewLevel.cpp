@@ -742,9 +742,10 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
     //********************************************************************************************
     // Microphysics
     // *******************************************************************************************
+    // Define first: the number of qmoist variables depends on it (the moisture tags)
+    micro->Define(lev, solverChoice);
     int q_size  = micro->Get_Qmoist_Size(lev);
     qmoist[lev].resize(q_size);
-    micro->Define(lev, solverChoice);
     if (solverChoice.moisture_type != MoistureType::None)
     {
         micro->Init(lev, vars_new[lev][Vars::cons],
@@ -1075,9 +1076,10 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     //********************************************************************************************
     // Microphysics
     // *******************************************************************************************
+    // Define first: the number of qmoist variables depends on it (the moisture tags)
+    micro->Define(lev, solverChoice);
     int q_size  = micro->Get_Qmoist_Size(lev);
     qmoist[lev].resize(q_size);
-    micro->Define(lev, solverChoice);
     if (solverChoice.moisture_type != MoistureType::None)
     {
         micro->Init(lev, vars_new[lev][Vars::cons],
@@ -2093,9 +2095,10 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     //********************************************************************************************
     // Microphysics
     // *******************************************************************************************
+    // Define first: the number of qmoist variables depends on it (the moisture tags)
+    micro->Define(lev, solverChoice);
     int q_size = micro->Get_Qmoist_Size(lev);
     qmoist[lev].resize(q_size);
-    micro->Define(lev, solverChoice);
     if (solverChoice.moisture_type != MoistureType::None)
     {
         micro->Init(lev, vars_new[lev][Vars::cons],

@@ -395,6 +395,17 @@ ERF::appendPlot3DVariables (const Vector<std::string>& plot_var_names,
         }
     }
 
+    // The moisture tags' mixing ratios (tr_<species>_<tag>); filled after the microphysics
+    // variables in FillPlot3DVars, in this order
+    if (moisture_tags) {
+        for (const auto& plot_name : moisture_tags->plot_var_names()) {
+            if (containerHasElement(plot_var_names, plot_name) &&
+                !containerHasElement(tmp_plot_names, plot_name)) {
+                tmp_plot_names.push_back(plot_name);
+            }
+        }
+    }
+
 #ifdef ERF_USE_FIRE
     // The fire engine's fields, at k = 0 of the fire grid's level; filled last
     // in FillPlot3DVars, in this order
@@ -432,6 +443,9 @@ ERF::appendPlot3DVariables (const Vector<std::string>& plot_var_names,
             Vector<std::string> micro_names;
             micro->GetPlotVarNames(micro_names);
             taken.insert(taken.end(), micro_names.begin(), micro_names.end());
+        }
+        if (moisture_tags) {
+            for (const auto& n : moisture_tags->plot_var_names()) { taken.push_back(n); }
         }
 #ifdef ERF_USE_PARTICLES
         taken.insert(taken.end(), particle_mesh_plot_names.begin(), particle_mesh_plot_names.end());
@@ -2302,6 +2316,25 @@ ERF::FillPlot3DVars (int lev,
                 temp_dat.setVal(0);
                 micro->GetPlotVar(plot_name, temp_dat, lev);
                 MultiFab::Copy(mf_dst, temp_dat, 0, mf_comp, 1, 0);
+                mf_comp += 1;
+            }
+        }
+    }
+
+    // Must match the order of appendPlot3DVariables (after microphysics)
+    if (moisture_tags) {
+        for (const auto& plot_name : moisture_tags->plot_var_names()) {
+            if (containerHasElement(plot_var_names, plot_name)) {
+                // A tag set's share of a surface accumulation, kept by the scheme with its own
+                int kind = -1, tag = -1;
+                if (moisture_tags->accum_plot_var(plot_name, kind, tag)) {
+                    const int idx = micro->Get_Moisture_Tag_Accum_Index(lev, kind, tag);
+                    AMREX_ALWAYS_ASSERT(idx >= 0 && idx < static_cast<int>(qmoist[lev].size()) &&
+                                        qmoist[lev][idx] != nullptr);
+                    MultiFab::Copy(mf_dst, *(qmoist[lev][idx]), 0, mf_comp, 1, 0);
+                } else {
+                    moisture_tags->fill_plot_var(plot_name, vars_new[lev][Vars::cons], mf_dst, mf_comp);
+                }
                 mf_comp += 1;
             }
         }

@@ -113,9 +113,15 @@ struct DiffChoice {
 
     // Number of water (moist) species in the conserved state, starting at RhoQ1_comp.
     // Set from Microphysics::Get_Qstate_Moist_Size() once the microphysics model exists;
-    // any non-water species a model carries are packed directly after these.
+    // any non-water species a model carries are packed directly after these, and the
+    // moisture tags (erf.moisture_tags, see ERF_MoistureTagLayout.H) after those.
     int n_qstate_moist = NMOIST_max;
     int n_qstate_nonmoist = 0;
+    int n_qstate_tags = 0;
+    // The tags come in sets of tag_n_species, one per water species; the water vapor's is
+    // species tag_qv_species of each set (-1 if not tagged)
+    int tag_n_species = 0;
+    int tag_qv_species = -1;
     amrex::GpuArray<bool, NVAR_max - RhoQ1_comp> qstate_is_diagnostic{};
 
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -125,11 +131,28 @@ struct DiffChoice {
         return n < RhoQ1_comp || !qstate_is_diagnostic[n - RhoQ1_comp];
     }
 
+    //! Whether conserved component n is a moisture tag
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool is_moisture_tag (int n) const noexcept
+    {
+        const int first = RhoQ1_comp + n_qstate_moist + n_qstate_nonmoist;
+        return n >= first && n < first + n_qstate_tags;
+    }
+
+    //! The tag set of conserved component n if it is a tag of the water vapor, else -1
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    int qv_tag_set (int n) const noexcept
+    {
+        if (!is_moisture_tag(n) || tag_qv_species < 0) { return -1; }
+        const int off = n - (RhoQ1_comp + n_qstate_moist + n_qstate_nonmoist);
+        return (off % tag_n_species == tag_qv_species) ? off / tag_n_species : -1;
+    }
+
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     bool implicit_q (int n) const noexcept
     {
         return n >= RhoQ1_comp &&
-               n < RhoQ1_comp + n_qstate_moist + n_qstate_nonmoist &&
+               n < RhoQ1_comp + n_qstate_moist + n_qstate_nonmoist + n_qstate_tags &&
                host_transports(n);
     }
 };

@@ -41,7 +41,32 @@ void Kessler::Init (const MultiFab& cons_in,
         mic_fab_vars[ivar]->setVal(0.);
     }
 
-    m_sed.define(cons_in.boxArray(), cons_in.DistributionMap(), {RhoQ3_comp});
+    // The rain of each tag set falls with the rain, and its flux is recorded beside it
+    Vector<int> sed_comps{RhoQ3_comp};
+    if (m_tag_sp_r >= 0) {
+        for (int t = 0; t < m_tags.n_tags; ++t) { sed_comps.push_back(m_tags.tag_comp(t, m_tag_sp_r)); }
+    }
+    m_sed.define(cons_in.boxArray(), cons_in.DistributionMap(), sed_comps);
+
+    if (m_tags.active()) {
+        m_tag_q = std::make_shared<MultiFab>(cons_in.boxArray(), cons_in.DistributionMap(),
+                                             m_tags.n_comps(), cons_in.nGrowVect());
+        m_tag_q->setVal(0.);
+    } else {
+        m_tag_q.reset();
+    }
+
+    // The aliases first, then the data they alias
+    m_tag_accum_comp.clear();
+    m_tag_accum.reset();
+    if (n_tag_accum() > 0) {
+        m_tag_accum = std::make_shared<MultiFab>(cons_in.boxArray(), cons_in.DistributionMap(),
+                                                 n_tag_accum(), cons_in.nGrowVect());
+        m_tag_accum->setVal(0.);
+        for (int t = 0; t < n_tag_accum(); ++t) {
+            m_tag_accum_comp.push_back(std::make_shared<MultiFab>(*m_tag_accum, amrex::make_alias, t, 1));
+        }
+    }
 
     // Set class data members
     for ( MFIter mfi(cons_in, TileNoZ()); mfi.isValid(); ++mfi) {
@@ -103,6 +128,15 @@ void Kessler::Copy_State_to_Micro (const MultiFab& cons_in,
                 qc_array, qp_array, qt_array, tabs_array, pres_array, rdOcp,
                 use_anelastic_reference_pressure, i, j, k);
         });
+
+        if (m_tag_q) {
+            const auto tag_array = m_tag_q->array(mfi);
+            const int first = m_tags.first_comp;
+            ParallelFor(box3d, m_tags.n_comps(), [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
+            {
+                tag_array(i,j,k,n) = states_array(i,j,k,first+n) / states_array(i,j,k,Rho_comp);
+            });
+        }
     }
 }
 

@@ -4688,6 +4688,152 @@ if(NOT WIN32)
                  "erf.compressibility_type=Anelastic")
 endif()
 
+#=============================================================================
+# Moisture tags (erf.moisture_tags) on a rising moist bubble with MoistNoCondensation
+# (Tests/test_files/MoistureTags), checked by Tests/check_moisture_tags.py at the last step:
+#  - _Identity: one tag set labels all the initial water, so it must stay equal to each water
+#    species, with WENO5 advection and eddy and molecular diffusion;
+#  - _Partition: "init" labels the initial water and "box" the water of a box around the
+#    bubble at every step; together they label all the water and must add up to it;
+#  - _TwoLevel: the same on two levels with two-way coupling, both levels checked (the fine
+#    tags are filled from the coarse in ratio form, MoistureTagInterp), and _TwoLevelImplicit
+#    with the implicit vertical diffusion;
+#  - _Restart: a restart must match the straight run (the tags are in the checkpoint).
+# Each tag must stay within [0, q] everywhere.
+#=============================================================================
+function(add_test_moisture_tags TEST_NAME RUNTIME_OPTIONS CHECK_OPTIONS)
+    cmake_parse_arguments(ADD_TEST_MT "" "DIR;PLOT" "" ${ARGN})
+    if(NOT ADD_TEST_MT_DIR)
+        set(ADD_TEST_MT_DIR MoistureTags)
+    endif()
+    if(NOT ADD_TEST_MT_PLOT)
+        set(ADD_TEST_MT_PLOT plt00040)
+    endif()
+    set(TEST_FILES_DIR "${ADD_TEST_MT_DIR}")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(${TEST_NAME} sh -c
+      "${MPI_COMMANDS} ${TEST_EXE} ${CURRENT_TEST_BINARY_DIR}/${ADD_TEST_MT_DIR}.i ${RUNTIME_OPTIONS} > ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log 2>&1 && ${ERF_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_moisture_tags.py ${CURRENT_TEST_BINARY_DIR}/${ADD_TEST_MT_PLOT} ${CHECK_OPTIONS}")
+    set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600 PROCESSORS ${NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;moisture-tags" ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
+endfunction(add_test_moisture_tags)
+
+if(NOT WIN32 AND ERF_TEST_PYTHON)
+  if(ERF_PRECISION STREQUAL "SINGLE")
+    set(_mt_tol "--tol 1e-5")
+  else()
+    set(_mt_tol "--tol 1e-12")
+  endif()
+  add_test_moisture_tags(MoistureTags_Identity
+      "erf.moisture_tags.names=all erf.moisture_tags.all.initial=true 'erf.plot_vars_1=density qv qc tr_qv_all tr_qc_all'"
+      "--species qv qc --tags all --complete --nonzero all ${_mt_tol}")
+  add_test_moisture_tags(MoistureTags_Partition ""
+      "--species qv qc --tags init box --complete --nonzero init box ${_mt_tol}")
+  add_test_moisture_tags(MoistureTags_TwoLevel
+      "amr.max_level=1 amr.ref_ratio_vect=2 2 2 erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=6000.0 0.0 0.0' 'erf.box1.in_box_hi=14000.0 1250.0 5000.0'"
+      "--species qv qc --tags init box --complete --nonzero init box ${_mt_tol}")
+  add_test_moisture_tags(MoistureTags_TwoLevelImplicit
+      "amr.max_level=1 amr.ref_ratio_vect=2 2 2 erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=6000.0 0.0 0.0' 'erf.box1.in_box_hi=14000.0 1250.0 5000.0' 'erf.vert_implicit_fac=1.0 1.0 1.0'"
+      "--species qv qc --tags init box --complete --nonzero init box ${_mt_tol}")
+
+  # Kessler moves the tagged water between vapor, cloud water and rain, and the tagged rain
+  # falls with the rain. The moist base state is saturated, so rain forms everywhere within
+  # twenty steps; by step 150 it falls through air dry enough to take no cloud water, where
+  # it evaporates. _TwoLevel has a fine patch off the ground and below the top, so rain
+  # falls in through the patch's top and out through its bottom. Each tag set keeps its
+  # share of the rain that reaches the ground (--accum).
+  set(_mt_kessler_vars "'erf.plot_vars_1=density theta qv qc qrain tr_qv_init tr_qc_init tr_qr_init tr_qv_box tr_qc_box tr_qr_box rain_accum tr_rain_accum_init tr_rain_accum_box'")
+  add_test_moisture_tags(MoistureTags_Kessler
+      "erf.moisture_model=Kessler max_step=200 erf.plot_int_1=200 ${_mt_kessler_vars}"
+      "--species qv qc qr --tags init box --accum rain_accum --complete --nonzero init box ${_mt_tol}" PLOT plt00200)
+  add_test_moisture_tags(MoistureTags_Kessler_TwoLevel
+      "erf.moisture_model=Kessler ${_mt_kessler_vars} amr.max_level=1 amr.ref_ratio_vect=2 2 2 erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=6000.0 0.0 1000.0' 'erf.box1.in_box_hi=14000.0 1250.0 5000.0'"
+      "--species qv qc qr --tags init box --accum rain_accum --complete --nonzero init box ${_mt_tol}")
+  add_test_moisture_tags(MoistureTags_Kessler_NoRain
+      "erf.moisture_model=Kessler_NoRain"
+      "--species qv qc --tags init box --complete --nonzero init box ${_mt_tol}")
+
+  # WSM6 moves the tagged water through its cold- and warm-cloud processes, and the tagged
+  # ice, rain, snow and graupel fall with them; each tag set keeps its share of what reaches
+  # the ground (here rain alone: the snow and graupel melt on the way down). _TwoLevelGround
+  # has a fine patch on the ground, whose shares are averaged down with the accumulations. The upper half of the bubble is below
+  # freezing, so all six species form. Its many transfers per step add up more round-off
+  # than Kessler's four, hence the looser tolerance. The deck's boxes split each column in
+  # z, so WSM6 runs on its gathered columns; _Columns has boxes that span them.
+  if(ERF_PRECISION STREQUAL "SINGLE")
+    set(_mt_wsm6_tol "--tol 1e-5")
+  else()
+    set(_mt_wsm6_tol "--tol 1e-11")
+  endif()
+  set(_mt_wsm6_vars "'erf.plot_vars_1=density theta qv qc qi qrain qsnow qgraup tr_qv_init tr_qc_init tr_qi_init tr_qr_init tr_qs_init tr_qg_init tr_qv_box tr_qc_box tr_qi_box tr_qr_box tr_qs_box tr_qg_box rain_accum snow_accum graupel_accum precip_accum tr_rain_accum_init tr_snow_accum_init tr_graupel_accum_init tr_precip_accum_init tr_rain_accum_box tr_snow_accum_box tr_graupel_accum_box tr_precip_accum_box'")
+  set(_mt_wsm6_check "--species qv qc qi qr qs qg --tags init box --accum rain_accum snow_accum graupel_accum precip_accum --complete --nonzero init box ${_mt_wsm6_tol}")
+  add_test_moisture_tags(MoistureTags_WSM6
+      "erf.moisture_model=WSM6 max_step=200 erf.plot_int_1=200 ${_mt_wsm6_vars}"
+      "${_mt_wsm6_check}" PLOT plt00200)
+  add_test_moisture_tags(MoistureTags_WSM6_Columns
+      "erf.moisture_model=WSM6 'amr.max_grid_size=32 4 32' ${_mt_wsm6_vars}"
+      "${_mt_wsm6_check}")
+  add_test_moisture_tags(MoistureTags_WSM6_TwoLevel
+      "erf.moisture_model=WSM6 ${_mt_wsm6_vars} amr.max_level=1 amr.ref_ratio_vect=2 2 2 erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=6000.0 0.0 1000.0' 'erf.box1.in_box_hi=14000.0 1250.0 5000.0'"
+      "${_mt_wsm6_check}")
+  add_test_moisture_tags(MoistureTags_WSM6_TwoLevelGround
+      "erf.moisture_model=WSM6 ${_mt_wsm6_vars} amr.max_level=1 amr.ref_ratio_vect=2 2 2 erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=6000.0 0.0 0.0' 'erf.box1.in_box_hi=14000.0 1250.0 5000.0'"
+      "${_mt_wsm6_check}")
+
+  # Evaporation from the surface (Tests/test_files/MoistureTagsSurface): a boundary layer over
+  # a MOST surface that evaporates at a fixed rate. "sfc" labels the evaporation from all of it; _Boxes splits
+  # the surface between "west" and "east"; _Water and _Land label the evaporation over water
+  # and over land separately, with erf.is_land making the surface all water or all land; _Dew has the
+  # vapor flux reversed, so each tag gives up its share;
+  # _Implicit uses the implicit vertical diffusion; _TwoLevel has a fine level on the surface.
+  set(_sfc "MoistureTagsSurface")
+  add_test_moisture_tags(MoistureTagsSurface_Partition ""
+      "--species qv --tags init sfc --complete --nonzero init sfc ${_mt_tol}" DIR ${_sfc})
+  add_test_moisture_tags(MoistureTagsSurface_Boxes
+      "erf.moisture_tags.names=init west east erf.moisture_tags.west.surface_boxes=0.0 0.0 320.0 640.0 erf.moisture_tags.east.surface_boxes=320.0 0.0 640.0 640.0 'erf.plot_vars_1=qv tr_qv_init tr_qv_west tr_qv_east'"
+      "--species qv --tags init west east --complete --nonzero init west east ${_mt_tol}" DIR ${_sfc})
+  add_test_moisture_tags(MoistureTagsSurface_Water
+      "erf.is_land=0 erf.moisture_tags.names=init land lake erf.moisture_tags.land.surface=land erf.moisture_tags.lake.surface=water 'erf.plot_vars_1=qv tr_qv_init tr_qv_land tr_qv_lake'"
+      "--species qv --tags init land lake --complete --nonzero init lake --zero land ${_mt_tol}" DIR ${_sfc})
+  add_test_moisture_tags(MoistureTagsSurface_Land
+      "erf.is_land=1 erf.moisture_tags.names=init land lake erf.moisture_tags.land.surface=land erf.moisture_tags.lake.surface=water 'erf.plot_vars_1=qv tr_qv_init tr_qv_land tr_qv_lake'"
+      "--species qv --tags init land lake --complete --nonzero init land --zero lake ${_mt_tol}" DIR ${_sfc})
+  add_test_moisture_tags(MoistureTagsSurface_Dew
+      "erf.most.surf_moist_flux=-2.0e-4 erf.moisture_tags.names=init box erf.moisture_tags.box.source_boxes=0.0 0.0 0.0 320.0 640.0 40.0 'erf.plot_vars_1=qv tr_qv_init tr_qv_box'"
+      "--species qv --tags init box --complete --nonzero init box ${_mt_tol}" DIR ${_sfc})
+  add_test_moisture_tags(MoistureTagsSurface_Implicit "'erf.vert_implicit_fac=1.0 1.0 1.0'"
+      "--species qv --tags init sfc --complete --nonzero init sfc ${_mt_tol}" DIR ${_sfc})
+  add_test_moisture_tags(MoistureTagsSurface_TwoLevel
+      "amr.max_level=1 amr.ref_ratio_vect=2 2 2 erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=160.0 160.0 0.0' 'erf.box1.in_box_hi=480.0 480.0 120.0'"
+      "--species qv --tags init sfc --complete --nonzero init sfc ${_mt_tol}" DIR ${_sfc})
+  unset(_sfc)
+  unset(_mt_tol)
+endif()
+add_test_restart_parity(MoistureTags_Restart MoistureTags 20 40)
+add_test_restart_parity(MoistureTags_Kessler_Restart MoistureTags 20 40
+                        COMMON_OPTIONS "erf.moisture_model=Kessler 'erf.plot_vars_1=qv qc qrain tr_qv_init tr_qr_box rain_accum tr_rain_accum_init tr_rain_accum_box'")
+add_test_restart_parity(MoistureTags_WSM6_Restart MoistureTags 20 40
+                        COMMON_OPTIONS "erf.moisture_model=WSM6 'erf.plot_vars_1=qv qc qrain qsnow tr_qv_init tr_qs_box rain_accum precip_accum tr_rain_accum_init tr_precip_accum_box'")
+add_test_restart_parity(MoistureTagsSurface_Restart MoistureTagsSurface 20 40)
+
+# The other microphysics schemes do not move tagged water between species yet
+if(NOT WIN32)
+  add_test_abort(MoistureTags_SAM_Abort
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/MoistureTags
+                 MoistureTags.i
+                 "erf.moisture_tags works only with erf.moisture_model = MoistNoCondensation, Kessler, Kessler_NoRain or WSM6"
+                 "erf.moisture_model=SAM")
+endif()
+# A surface source needs the surface layer that gives the evaporation
+if(NOT WIN32)
+  add_test_abort(MoistureTagsSurface_NoSurfaceLayer_Abort
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/MoistureTagsSurface
+                 MoistureTagsSurface.i
+                 "needs zlo.type = \"surface_layer\", which gives the evaporation it labels"
+                 "zlo.type=SlipWall")
+endif()
+
 # A domain that is periodic in z cannot hold a hydrostatic base state, so gravity stops the run at
 # start-up; and a fully compressible run that the dycore would treat as periodic in z cannot use
 # the acoustic substeps, whose implicit vertical solve holds w fixed at the bottom and top faces

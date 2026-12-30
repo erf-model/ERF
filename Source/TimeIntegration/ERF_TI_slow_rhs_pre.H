@@ -408,6 +408,14 @@
                          ib_wall_face33[level].get(), ib_wall_hfx[level].get(),
                          walldist[level].get());
 
+        // Moisture tags: each tag set's share of the surface vapor flux the surface layer
+        // has just set (components 1.. of Q1fx3), which their diffusion applies
+        if (moisture_tags && Q1fx3 && m_SurfaceLayer[Orientation(Direction::z,Orientation::low)]) {
+            moisture_tags->split_surface_moisture_flux(*Q1fx3, S_data[IntVars::cons],
+                                                       lmask_lev[level].empty() ? nullptr : lmask_lev[level][0].get(),
+                                                       fine_geom);
+        }
+
         // Anelastic and pseudo-incompressible coarse/fine faces in time (ERF_CoarseFineFaces.cpp): a coarse level adds
         // this stage's mass fluxes to those of its step, a fine level registers the coarse
         // momenta its coarse/fine faces are filled from in this stage

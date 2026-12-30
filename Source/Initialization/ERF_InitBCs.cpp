@@ -290,6 +290,21 @@ void ERF::init_phys_bcs (bool& read_prim_theta)
                         set_inflow_value(BCVars::RhoQ2_bc_comp, qc_in);
                     }
                 }
+
+                // The tag set that labels the lateral inflow comes in as all the inflowing
+                // water; the other tags come in as zero
+                if (moisture_tags && moisture_tags->boundary_tag() >= 0) {
+                    const MoistureTagLayout& tl = solverChoice.moisture_tag_layout;
+                    for (int sp = 0; sp < tl.n_species; ++sp) {
+                        const int tag_bc = cons_bc_comp(tl.tag_comp(moisture_tags->boundary_tag(), sp));
+                        if (tl.parent_comp[sp] == RhoQ1_comp && qv_in >= zero_d) {
+                            set_inflow_value(tag_bc, qv_in);
+                        }
+                        if (tl.parent_comp[sp] == RhoQ2_comp && qc_in >= zero_d) {
+                            set_inflow_value(tag_bc, qc_in);
+                        }
+                    }
+                }
             }
 
             Real KE_in = Real(-1.0);
@@ -951,7 +966,8 @@ void ERF::init_bcs ()
     Vector<int> cc_comp_map = {BCVars::RhoTheta_bc_comp, BCVars::RhoKE_bc_comp};
     Vector<std::string> cc_comp_name = {"Theta", "KE"};
     const int nq = solverChoice.diffChoice.n_qstate_moist +
-                   solverChoice.diffChoice.n_qstate_nonmoist;
+                   solverChoice.diffChoice.n_qstate_nonmoist +
+                   solverChoice.diffChoice.n_qstate_tags;
     for (int q = 0; q < nq; ++q) {
         if (solverChoice.moisture_type == MoistureType::SBM && q > 0) { continue; }
         if (!solverChoice.diffChoice.implicit_q(RhoQ1_comp + q)) { continue; }

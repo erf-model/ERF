@@ -1,0 +1,6 @@
+CEXE_sources += ERF_MoistureTags.cpp
+CEXE_sources += ERF_MoistureTagInterp.cpp
+CEXE_headers += ERF_MoistureTags.H
+CEXE_headers += ERF_MoistureTagAdvection.H
+CEXE_headers += ERF_MoistureTagInterp.H
+CEXE_headers += ERF_MoistureTagMicrophysics.H

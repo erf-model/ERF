@@ -128,6 +128,12 @@ public:
         return m_moist_model[0]->Qmoist_Size();
     }
 
+    /*! \brief the moisture model variable that holds a tag set's surface accumulation */
+    int Get_Moisture_Tag_Accum_Index (const int& lev, int a_kind, int a_tag) const override
+    {
+        return m_moist_model[lev]->Moisture_Tag_Accum_Index(a_kind, a_tag);
+    }
+
     /*! \brief get the number of  microphysics conserved moist (water-related) state variables */
     int Get_Qstate_Moist_Size () override
     {

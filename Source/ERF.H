@@ -105,6 +105,7 @@
 #include "ERF_ShocDriver.H"
 #include "ERF_MYNNEDMFState.H"
 #include "AuxiliaryState/ERF_AuxiliaryInertTracer.H"
+#include "MoistureTags/ERF_MoistureTags.H"
 
 #include <iostream>
 
@@ -2320,6 +2321,8 @@ private:
     amrex::Vector<amrex::MultiFab> zmom_crse_rhs;
 
     std::unique_ptr<Microphysics> micro;
+    // Water tagged by source region (erf.moisture_tags), or null without tags
+    std::unique_ptr<MoistureTags> moisture_tags;
     std::unique_ptr<erf_sbm::SBMStateManager> sbm_state_manager;
     // Declared before SBMTransport so the non-owning interface references in
     // transport are destroyed before these register owners.

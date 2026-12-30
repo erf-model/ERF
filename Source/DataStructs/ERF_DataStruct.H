@@ -17,6 +17,7 @@
 #include "ERF_AdvStruct.H"
 #include "ERF_DampingStruct.H"
 #include "ERF_DiffStruct.H"
+#include "ERF_MoistureTagLayout.H"
 #include "ERF_EBStruct.H"
 #include "ERF_SpongeStruct.H"
 #include "ERF_TurbStruct.H"
@@ -1581,6 +1582,10 @@ struct SolverChoice {
 
     // Microphysics params
     MoistureComponentIndices moisture_indices;
+
+    // Where the moisture tags (erf.moisture_tags) sit in the conserved state; set by
+    // ERF::initializeMicrophysics, inactive (n_tags = 0) without tags
+    MoistureTagLayout moisture_tag_layout;
 
     bool moisture_tight_coupling {false};
     bool lagged_mp_heating {false};

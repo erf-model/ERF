@@ -120,9 +120,16 @@ void wsm6_copy_micro_to_state_cell (
     states(i,j,k,RhoQ6_comp) = rho(i,j,k) * amrex::max(amrex::Real(0), qg(i,j,k));
 }
 
-// Components of WSM6's sedimentation face fluxes (m_sed), with the state they carry
+// Components of WSM6's sedimentation face fluxes (m_sed), with the state they carry. With
+// moisture tags, tag set t follows: component NumComps + t * NumComps + n carries the tag
+// of species n.
 namespace WSM6Sed {
     enum { qi = 0 /* rhoQ3 */, qr /* rhoQ4 */, qs /* rhoQ5 */, qg /* rhoQ6 */, NumComps };
+}
+
+// WSM6's water species as moisture_tag_transfers numbers them (ERF_MoistureTagMicrophysics.H)
+namespace WSM6Tag {
+    enum { v = 0, c, i, r, s, g, NumSpecies };
 }
 
 class WSM6 : public NullMoist {
@@ -139,6 +146,12 @@ public:
         set_anelastic_reference_pressure_mode(sc);
         m_axis = sc.ave_plane;
         m_do_cond = (!sc.pbl_suppresses_microphysics_condensation(m_level));
+
+        // The moisture tags (erf.moisture_tags) of the six water species
+        m_tags = sc.moisture_tag_layout;
+        const int comps[WSM6Tag::NumSpecies] = {RhoQ1_comp, RhoQ2_comp, RhoQ3_comp,
+                                                RhoQ4_comp, RhoQ5_comp, RhoQ6_comp};
+        for (int m = 0; m < WSM6Tag::NumSpecies; ++m) { m_tag_sp[m] = m_tags.species_of(comps[m]); }
     }
 
     // WSM6 module parameter constants (Fortran: parameter, private)
@@ -201,11 +214,21 @@ public:
 
     amrex::MultiFab* Qmoist_Ptr (const int& varIdx) override
     {
-        AMREX_ALWAYS_ASSERT(varIdx < m_qmoist_size);
+        AMREX_ALWAYS_ASSERT(varIdx < Qmoist_Size());
+        if (varIdx >= m_qmoist_size) { return m_tag_accum_comp[varIdx - m_qmoist_size].get(); }
         return mic_fab_vars[MicVarMap[varIdx]].get();
     }
 
-    int Qmoist_Size () override { return m_qmoist_size; }
+    // The scheme's own, then each tag set's share of the four accumulations (m_tag_accum)
+    int Qmoist_Size () override { return m_qmoist_size + MoistureTagAccum::NumKinds * m_tags.n_tags; }
+
+    int Moisture_Tag_Accum_Index (int a_kind, int a_tag) const override
+    {
+        if (a_kind < 0 || a_kind >= MoistureTagAccum::NumKinds || a_tag < 0 || a_tag >= m_tags.n_tags) {
+            return -1;
+        }
+        return m_qmoist_size + a_tag * MoistureTagAccum::NumKinds + a_kind;
+    }
     int Qstate_Moist_Size () override { return n_qstate_moist_size; }
     int Qstate_Moist_NumConc_Size () override { return n_qstate_moist_numconc_size; }
 
@@ -215,6 +238,12 @@ public:
     {
         a_idx = {0, 1, 2, 3};
         a_names = {"RainAccum", "SnowAccum", "GraupAccum", "PrecipAccum"};
+        for (int t = 0; t < m_tags.n_tags; ++t) {
+            for (int n = 0; n < MoistureTagAccum::NumKinds; ++n) {
+                a_idx.push_back(m_qmoist_size + t * MoistureTagAccum::NumKinds + n);
+                a_names.push_back(a_names[n] + "_tag" + std::to_string(t));
+            }
+        }
     }
 
     SurfacePrecipAccumulationSources
@@ -261,6 +290,19 @@ private:
 
     // Sedimentation face fluxes of the most recent Advance, in the order of WSM6Sed
     SedimentationFlux m_sed;
+
+    // Moisture tags: their layout in the conserved state, the tagged species of each of
+    // WSM6's (in the order of WSM6Tag; -1 if not tagged), and the tags as mixing ratios,
+    // components in the order of the layout
+    MoistureTagLayout m_tags;
+    int m_tag_sp[WSM6Tag::NumSpecies] = {-1, -1, -1, -1, -1, -1};
+    FabPtr m_tag_q;
+
+    // Each tag set's share of the four accumulations, component t * MoistureTagAccum::NumKinds
+    // + kind for tag set t (and kind in the order of the scheme's own: rain, snow, graupel,
+    // precip), and a one-component alias of each component, which Qmoist_Ptr hands out
+    FabPtr m_tag_accum;
+    amrex::Vector<FabPtr> m_tag_accum_comp;
 
     // ---- WSM6 init coefficients (from mp_wsm6_init save variables) ----
     // hail_opt-dependent (set in Initialize() based on m_hail_opt)

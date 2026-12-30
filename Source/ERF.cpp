@@ -2220,6 +2220,10 @@ ERF::synchronize_with_finer (int lev)
         }
     } // mfi
 
+    // The corrections of the tags add up to that of their water species, but each tag's
+    // may take it beyond its own share: keep every tag within its species
+    LimitMoistureTags(vars_new[lev][Vars::cons], solverChoice.moisture_tag_layout);
+
     // We need to do this before anything else because refluxing changes the
     // values of coarse cells underneath fine grids with the assumption they'll
     // be over-written by averaging down
@@ -3733,6 +3737,30 @@ ERF::InitData_post ()
         }
     }
 
+    // The moisture tags follow the water vapor flux of a surface layer at zlo only
+    if (moisture_tags) {
+        bool other_surface_layer = false;
+        for (OrientationIter oit; oit; ++oit) {
+            if (oit() != Orientation(Direction::z, Orientation::low) && m_SurfaceLayer[oit()]) {
+                other_surface_layer = true;
+            }
+        }
+        moisture_tags->check_surface_layers(
+            m_SurfaceLayer[Orientation(Direction::z, Orientation::low)] != nullptr, other_surface_layer);
+        if (cloud_chamber_config.active) {
+            Abort("erf.moisture_tags does not work with the cloud chamber's wall fluxes yet");
+        }
+    }
+
+    // The moisture tags of a fresh start, once every level's water is final (a restart
+    // reads them from the checkpoint)
+    if (moisture_tags && restart_chkfile.empty()) {
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            moisture_tags->initialize(vars_new[lev][Vars::cons], geom[lev], geom[0],
+                                      z_phys_cc[lev].get());
+        }
+    }
+
     // Update LSM with initial condition
     if (solverChoice.lsm_type != LandSurfaceType::None) {
         for (int lev = 0; lev <= finest_level; ++lev) {
@@ -5024,10 +5052,39 @@ ERF::initializeMicrophysics (const int& a_nlevsmax /*!< number of AMR levels */)
     AMREX_ALWAYS_ASSERT(solverChoice.diffChoice.n_qstate_moist >= 0 &&
                         solverChoice.diffChoice.n_qstate_moist <= NMOIST_max);
     solverChoice.diffChoice.n_qstate_nonmoist = micro->Get_Qstate_NonMoist_Size();
+    AMREX_ALWAYS_ASSERT(solverChoice.diffChoice.n_qstate_nonmoist >= 0);
+
+    // The moisture tags follow the scheme's own components (ERF_MoistureTagLayout.H)
+    const int nq_micro = micro->Get_Qstate_Size();
+    moisture_tags = MoistureTags::create_from_inputs();
+    if (moisture_tags) {
+        moisture_tags->check_supported(solverChoice);
+        moisture_tags->set_moisture_model(solverChoice.moisture_type);
+        solverChoice.moisture_tag_layout =
+            moisture_tags->make_layout(solverChoice.moisture_indices, RhoQ1_comp + nq_micro);
+        const int n_tag_comps = solverChoice.moisture_tag_layout.n_comps();
+        if (RhoQ1_comp + nq_micro + n_tag_comps > NVAR_max) {
+            Abort("erf.moisture_tags: " + std::to_string(moisture_tags->n_tags()) + " tag set(s) of " +
+                  std::to_string(solverChoice.moisture_tag_layout.n_species) + " water species need " +
+                  std::to_string(n_tag_comps) + " components, but there is room for only " +
+                  std::to_string(NVAR_max - RhoQ1_comp - nq_micro) + " after this moisture model's");
+        }
+        micro->Set_Qstate_Tag_Size(n_tag_comps);
+        solverChoice.diffChoice.n_qstate_tags = n_tag_comps;
+        solverChoice.diffChoice.tag_n_species = solverChoice.moisture_tag_layout.n_species;
+        for (int sp = 0; sp < solverChoice.moisture_tag_layout.n_species; ++sp) {
+            if (solverChoice.moisture_tag_layout.parent_comp[sp] == RhoQ1_comp) {
+                solverChoice.diffChoice.tag_qv_species = sp;
+            }
+        }
+        moisture_tags->set_boundary_width(solverChoice.use_real_bcs ? real_width : 0);
+        moisture_tags->print_summary();
+    }
+
     const int nq = micro->Get_Qstate_Size();
-    AMREX_ALWAYS_ASSERT(solverChoice.diffChoice.n_qstate_nonmoist >= 0 &&
-                        RhoQ1_comp + nq <= NVAR_max);
-    for (int q = 0; q < nq; ++q) {
+    AMREX_ALWAYS_ASSERT(RhoQ1_comp + nq <= NVAR_max);
+    // The tags are always transported by the host
+    for (int q = 0; q < nq_micro; ++q) {
         solverChoice.diffChoice.qstate_is_diagnostic[q] = micro->Qstate_Is_Diagnostic(q);
     }
 

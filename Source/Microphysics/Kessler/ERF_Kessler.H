@@ -100,6 +100,12 @@ public:
         m_rdOcp    = sc.rdOcp;
         m_do_cond  = (!sc.pbl_suppresses_microphysics_condensation(m_level));
         set_anelastic_reference_pressure_mode(sc);
+
+        // The moisture tags (erf.moisture_tags) of vapor, cloud water and rain
+        m_tags = sc.moisture_tag_layout;
+        m_tag_sp_v = m_tags.species_of(RhoQ1_comp);
+        m_tag_sp_c = m_tags.species_of(RhoQ2_comp);
+        m_tag_sp_r = m_tags.species_of(RhoQ3_comp);
     }
 
     // init
@@ -158,12 +164,21 @@ public:
     amrex::MultiFab*
     Qmoist_Ptr (const int& varIdx) override
     {
-        AMREX_ALWAYS_ASSERT(varIdx < m_qmoist_size);
+        AMREX_ALWAYS_ASSERT(varIdx < Qmoist_Size());
+        if (varIdx >= m_qmoist_size) { return m_tag_accum_comp[varIdx - m_qmoist_size].get(); }
         return mic_fab_vars[MicVarMap[varIdx]].get();
     }
 
+    // The scheme's own, then each tag set's share of the rain accumulation (n_tag_accum)
     int
-    Qmoist_Size () override { return Kessler::m_qmoist_size; }
+    Qmoist_Size () override { return Kessler::m_qmoist_size + n_tag_accum(); }
+
+    int
+    Moisture_Tag_Accum_Index (int a_kind, int a_tag) const override
+    {
+        if (a_kind != MoistureTagAccum::rain || a_tag < 0 || a_tag >= n_tag_accum()) { return -1; }
+        return m_qmoist_size + a_tag;
+    }
 
     int
     Qstate_Moist_Size () override { return Kessler::n_qstate_moist_size; }
@@ -181,6 +196,10 @@ public:
 
         // NOTE: These are the indices to access into qmoist (not mic_fab_vars)
         a_idx.push_back(0); a_names.push_back("RainAccum");
+        for (int t = 0; t < n_tag_accum(); ++t) {
+            a_idx.push_back(m_qmoist_size + t);
+            a_names.push_back("RainAccum_tag" + std::to_string(t));
+        }
     }
 
     SurfacePrecipAccumulationSources
@@ -233,7 +252,28 @@ private:
     // independent variables
     amrex::Array<FabPtr, MicVar_Kess::NumVars> mic_fab_vars;
 
-    // Sedimentation face fluxes of the most recent Advance (rain, rhoQ3)
+    // Sedimentation face fluxes of the most recent Advance (rain, rhoQ3, then the rain of
+    // each tag set)
     SedimentationFlux m_sed;
+
+    // Moisture tags: their layout in the conserved state, the tagged species of vapor,
+    // cloud water and rain (-1 if not tagged), and the tags as mixing ratios, components in
+    // the order of the layout
+    MoistureTagLayout m_tags;
+    int m_tag_sp_v = -1;
+    int m_tag_sp_c = -1;
+    int m_tag_sp_r = -1;
+    FabPtr m_tag_q;
+
+    // Each tag set's share of the rain accumulation (component t for tag set t), and a
+    // one-component alias of each component, which Qmoist_Ptr hands out
+    FabPtr m_tag_accum;
+    amrex::Vector<FabPtr> m_tag_accum_comp;
+
+    //! Number of tag sets whose share of the rain accumulation is kept
+    [[nodiscard]] int n_tag_accum () const
+    {
+        return (m_tag_sp_r >= 0 && m_moisture_type != MoistureType::Kessler_NoRain) ? m_tags.n_tags : 0;
+    }
 };
 #endif

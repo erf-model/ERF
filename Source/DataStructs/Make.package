@@ -3,6 +3,7 @@ CEXE_sources += ERF_RadStruct.cpp
 CEXE_headers += ERF_BaseStateParams.H
 CEXE_headers += ERF_DampingStruct.H
 CEXE_headers += ERF_DataStruct.H
+CEXE_headers += ERF_MoistureTagLayout.H
 CEXE_headers += ERF_TerrainReconstruction.H
 CEXE_headers += ERF_CanopyTurbStruct.H
 CEXE_headers += ERF_DiffStruct.H

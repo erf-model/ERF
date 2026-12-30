@@ -237,6 +237,9 @@
         //    redistribution have all been applied
         #include "ERF_ScalarLimitPost.H"
 
+        // Keep each moisture tag within its water species, which the limit above may have raised
+        LimitMoistureTags(S_new[IntVars::cons], solverChoice.moisture_tag_layout);
+
         // Apply boundary conditions on all the state variables that have been updated
         // in both the fast and slow integrators
         apply_bcs(S_new, new_stage_time, S_new[IntVars::cons].nGrow(), S_new[IntVars::xmom].nGrow(),
