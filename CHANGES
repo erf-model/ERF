@@ -1,4 +1,30 @@
 #26.12
+    -- New inputs erf.moisture_tags.*: water tagged by where it came from, after WRF-WVT
+       (Insua-Costa and Miguez-Macho 2018). Each tag set in erf.moisture_tags.names carries
+       a tagged copy of every water species: the initial water (initial), the lateral inflow
+       (boundary_inflow, with the band of boundary_width cells along the lateral sides) and
+       the water of source_boxes take a label, the water of sink_boxes loses it. A tag is
+       advected with its species' face flux times the tagged fraction upwind, so the tags
+       stay within their species and, when they label all the water, add up to it exactly;
+       they diffuse with the species. erf.moisture_tags.<tag>.surface (all, land, water) and
+       surface_boxes label the evaporation from the surface: the surface layer's upward vapor
+       flux goes to the tag of the column's surface, and dew takes from each tag its share.
+       Fine levels take their tags from the coarse tagged fractions, so the tags add up on
+       every level. Kessler, Kessler_NoRain and WSM6 (its C++ scheme) move the tags with the
+       water: each transfer between species carries the tagged fraction of the species it
+       draws on, and the tagged rain (snow, graupel, cloud ice) falls with it; WSM6's
+       semi-Lagrangian sedimentation hands each face the tagged water nearest it. Each tag
+       set keeps its share of the surface precipitation accumulations (as WRF-WVT's
+       TR_RAINNC etc.), checkpointed and averaged down with them. Plotfile fields
+       tr_<species>_<tag> and tr_<accum>_<tag>. For now only with erf.moisture_model =
+       MoistNoCondensation, Kessler, Kessler_NoRain or WSM6 (the other schemes do not move
+       tagged water between species yet), a surface layer at zlo only, and without EB,
+       immersed forcing, MRF countergradient, MYNN-EDMF or SHOC. Runs without the inputs do
+       not change. New tests MoistureTags_Identity, _Partition, _TwoLevel, _TwoLevelImplicit,
+       _Restart, _Kessler, _Kessler_TwoLevel, _Kessler_NoRain, _Kessler_Restart, _WSM6,
+       _WSM6_Columns, _WSM6_TwoLevel, _WSM6_TwoLevelGround, _WSM6_Restart, _SAM_Abort and
+       MoistureTagsSurface_Partition, _Boxes, _Water, _Land, _Dew, _Implicit, _TwoLevel,
+       _Restart, _NoSurfaceLayer_Abort
     -- Bubble and MultiSpecies Bubble problems on anelastic levels: the warm bubble was
        lost. Both put it in the density perturbation, which a fixed-density level does not
        apply. The dry bubble now goes in rho theta there whatever prob.perturb_rho says.

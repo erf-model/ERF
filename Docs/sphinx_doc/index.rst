@@ -61,6 +61,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    theory/BaseState.rst
    theory/Buoyancy.rst
    theory/Microphysics.rst
+   theory/MoistureTags.rst
    theory/Turbulence.rst
    theory/Forcings.rst
    theory/Radiation.rst

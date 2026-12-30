@@ -43,7 +43,9 @@ ERF::fill_from_realbdy (const Vector<MultiFab*>& mfs,
 
     // Flags for read vars and index mapping, built from the component layout
     // (real_bdy_cons_maps) for any number of passive scalars
-    const RealBdyConsMaps cons_maps = real_bdy_cons_maps(solverChoice.use_wrf_bdy_density);
+    const RealBdyConsMaps cons_maps = real_bdy_cons_maps(solverChoice.use_wrf_bdy_density,
+                                                         solverChoice.moisture_tag_layout,
+                                                         moisture_tags ? moisture_tags->boundary_tag() : -1);
     Vector<Vector<int>> is_read;
     is_read.push_back( cons_maps.read );
     is_read.push_back( {1} ); // xvel

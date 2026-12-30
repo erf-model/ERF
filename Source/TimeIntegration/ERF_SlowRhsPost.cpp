@@ -13,6 +13,7 @@
 #include "ERF_SBMStateManager.H"
 #include "ERF_SBMTransport.H"
 #include "AuxiliaryState/ERF_AuxiliaryInertTracer.H"
+#include "MoistureTags/ERF_MoistureTagAdvection.H"
 
 using namespace amrex;
 
@@ -232,6 +233,10 @@ void erf_slow_rhs_post (int level, int finest_level,
     // The Q layout includes particle projections; only host-owned runs are transported.
     const int n_qstate_total      = nvars - RhoQ1_comp;
 
+    // Moisture tags (erf.moisture_tags), advected with their water species' fluxes
+    const MoistureTagLayout& tag_layout = solverChoice.moisture_tag_layout;
+    const bool l_moisture_tags = tag_layout.active() && solverChoice.moisture_type != MoistureType::None;
+
     const BoxArray& ba            = S_data[IntVars::cons].boxArray();
     const DistributionMapping& dm = S_data[IntVars::cons].DistributionMap();
     const bool use_physical_chamber_wall_flux =
@@ -379,6 +384,9 @@ void erf_slow_rhs_post (int level, int finest_level,
     {
       std::array<FArrayBox,AMREX_SPACEDIM> flux;
       std::array<FArrayBox,AMREX_SPACEDIM> diff_flux;
+      // The advective face fluxes of the tagged water species, from which the moisture
+      // tags' fluxes are made (ERF_MoistureTagAdvection.H)
+      std::array<FArrayBox,AMREX_SPACEDIM> tag_parent_flux;
 
       int start_comp;
       int   num_comp;
@@ -407,6 +415,14 @@ void erf_slow_rhs_post (int level, int finest_level,
         }
         const GpuArray<const Array4<Real>, AMREX_SPACEDIM>
             flx_arr{{AMREX_D_DECL(flux[0].array(), flux[1].array(), flux[2].array())}};
+
+        GpuArray<Array4<Real>, AMREX_SPACEDIM> tag_parent_flx_arr{};
+        if (l_moisture_tags) {
+            for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+                tag_parent_flux[dir].resize(surroundingNodes(tbx,dir), tag_layout.n_species, The_Async_Arena());
+                tag_parent_flx_arr[dir] = tag_parent_flux[dir].array();
+            }
+        }
 
         // In the stage whose fluxes are refluxed, the diffusion adds its face fluxes to flux[]
         // too, so that the flux registers see the diffusive as well as the advective transport
@@ -649,7 +665,10 @@ void erf_slow_rhs_post (int level, int finest_level,
 
                     // One combined flux per face where the combined routine covers everything
                     // the separate advection and diffusion calls below would do
-                    const bool l_combine = solverChoice.combine_scalar_fluxes && l_use_diff &&
+                    // The moisture tags' advective fluxes are made from their species' (see
+                    // below), so the moisture runs are not combined when there are tags
+                    const bool l_tags_run = l_moisture_tags && ivar == RhoQ1_comp;
+                    const bool l_combine = solverChoice.combine_scalar_fluxes && l_use_diff && !l_tags_run &&
                         solverChoice.mesh_type == MeshType::ConstantDz &&
                         !l_use_terrain && !l_use_eb && !l_eb_terrain_cc && !l_moving_terrain &&
                         !sbm_active && !use_physical_chamber_wall_flux && !l_budget_fluxes &&
@@ -680,7 +699,33 @@ void erf_slow_rhs_post (int level, int finest_level,
                     if (( ivar != RhoKE_comp                 ) ||
                         ((ivar == RhoKE_comp) && l_advect_KE))
                     {
-                        if (!l_eb_terrain_cc){
+                        if (l_tags_run) {
+                            // The water species of this run first, keeping the fluxes of the
+                            // tagged ones; then the tags of this run, whose fluxes are those of
+                            // their species times the tagged fraction upwind
+                            // (ERF_MoistureTagAdvection.H)
+                            const int run_end  = start_comp + num_comp;
+                            const int tag_lo   = std::max(start_comp, tag_layout.first_comp);
+                            const int n_parent = std::min(run_end, tag_layout.first_comp) - start_comp;
+                            if (n_parent > 0) {
+                                AdvectionSrcForScalars(tbx, start_comp, n_parent,
+                                                       avg_xmom_arr, avg_ymom_arr, avg_zmom_arr,
+                                                       upw_x_arr, upw_y_arr, upw_z_arr,
+                                                       cur_prim, cell_rhs,
+                                                       detJ_arr, dxInv, mf_mx, mf_my,
+                                                       horiz_adv_type, vert_adv_type,
+                                                       horiz_upw_frac, vert_upw_frac,
+                                                       flx_arr, domain, bc_ptr_h);
+                                SaveMoistureTagParentFluxes(tbx, tag_layout, flx_arr, tag_parent_flx_arr,
+                                                            start_comp, n_parent);
+                            }
+                            MoistureTagAdvectionSrc(tbx, tag_layout, tag_lo, run_end, tag_parent_flx_arr,
+                                                    avg_xmom_arr, avg_ymom_arr, avg_zmom_arr,
+                                                    upw_x_arr, upw_y_arr, upw_z_arr,
+                                                    cur_prim, cell_rhs,
+                                                    detJ_arr, dxInv, mf_mx, mf_my,
+                                                    flx_arr, domain, bc_ptr_h);
+                        } else if (!l_eb_terrain_cc){
                             if (sbm_active && ivar == RhoQ1_comp) {
                                 erf_sbm::require_host_write_range_allowed(
                                     true, start_comp, num_comp, erf_sbm::HostWritePath::Advection);

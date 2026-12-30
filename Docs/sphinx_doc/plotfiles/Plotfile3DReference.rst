@@ -1377,6 +1377,20 @@ The current providers expose the following families:
 * Providers that inherit the empty ``NullMoist`` plot-name implementation add
   no scheme-specific names.
 
+Moisture tag fields
+~~~~~~~~~~~~~~~~~~~
+
+With moisture tags (``erf.moisture_tags.names``, see :ref:`sec:MoistureTags`), each tag
+set adds the mixing ratio of every tagged water species, ``tr_<species>_<tag>``
+[kg/kg]: for a tag set ``lakes`` with MoistNoCondensation, ``tr_qv_lakes`` and
+``tr_qc_lakes``. With a scheme that keeps surface precipitation accumulations, each tag
+set also adds its share of each, ``tr_<accum>_<tag>`` [mm], at the lowest cell as the
+accumulation itself: ``tr_rain_accum_<tag>`` with Kessler; ``tr_rain_accum_<tag>``,
+``tr_snow_accum_<tag>``, ``tr_graupel_accum_<tag>`` and ``tr_precip_accum_<tag>`` with
+WSM6. They are filled after the microphysics provider's fields. The names
+exist only for the tag sets the inputs give; a requested name that is not one of them is
+skipped with a warning.
+
 Particle-provided fields
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

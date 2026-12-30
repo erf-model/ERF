@@ -24,6 +24,9 @@
  * always; passive scalars and hydrometeors never.
  * Built from the component layout, so every passive scalar (NSCALARS of them)
  * sits between RhoKE_comp and RhoQ1_comp.
+ * With a moisture tag set that labels the lateral inflow (boundary_tag >= 0), its
+ * tagged water vapor is read as the water vapor is: all the vapor that comes in
+ * carries that tag. The other tags, like the hydrometeors, come in as zero.
  */
 struct RealBdyConsMaps
 {
@@ -33,7 +36,9 @@ struct RealBdyConsMaps
 };
 
 inline RealBdyConsMaps
-real_bdy_cons_maps (const bool read_density)
+real_bdy_cons_maps (const bool read_density,
+                    const MoistureTagLayout& tags = MoistureTagLayout{},
+                    const int boundary_tag = -1)
 {
     RealBdyConsMaps m;
     m.read.assign(NVAR_max, 0);
@@ -49,6 +54,16 @@ real_bdy_cons_maps (const bool read_density)
     m.map [RhoTheta_comp] = RealBdyVars::T;
     m.read[RhoQ1_comp]    = 1;
     m.map [RhoQ1_comp]    = RealBdyVars::QV;
+    if (tags.active() && boundary_tag >= 0) {
+        for (int s = 0; s < tags.n_species; ++s) {
+            if (tags.parent_comp[s] == RhoQ1_comp) {
+                const int tc = tags.tag_comp(boundary_tag, s);
+                m.read[tc] = 1;
+                m.map [tc] = RealBdyVars::QV;
+                m.bnd [tc] = cons_bc_comp(RhoQ1_comp);
+            }
+        }
+    }
     return m;
 }
 

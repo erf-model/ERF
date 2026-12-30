@@ -3,6 +3,7 @@
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_WSMIceNumber.H"
 #include "ERF_Constants.H"
+#include "ERF_MoistureTagMicrophysics.H"
 #include <AMReX_Reduce.H>
 #include <algorithm>
 #include <array>
@@ -857,6 +858,78 @@ void wsm6_nislfv_rain_plm6_scratch (int km,
     }
 }
 
+namespace {
+
+// The arrays the moisture tags of one box need inside WSM6::AdvanceColumns
+struct WSM6TagArrays
+{
+    // Component of the snapshot that holds the temperature (the species come first, in
+    // the order of WSM6Tag)
+    static constexpr int snap_t = WSM6Tag::NumSpecies;
+
+    bool on = false;
+    Array4<Real> tag;
+    Array4<Real> snap;
+    int n = 0;
+    int nsp = 0;
+    GpuArray<int,WSM6Tag::NumSpecies> sp{};
+    GpuArray<Array4<Real>,WSM6Tag::NumSpecies> q{};
+    Array4<Real> t;
+};
+
+// Record the water and temperature at the start of a stage
+void wsm6_tag_snapshot (const Box& box, const WSM6TagArrays& a)
+{
+    if (!a.on) { return; }
+    const auto snap = a.snap;
+    const auto q = a.q;
+    const auto t = a.t;
+    ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+        for (int m = 0; m < WSM6Tag::NumSpecies; ++m) { snap(i,j,k,m) = q[m](i,j,k); }
+        snap(i,j,k,WSM6TagArrays::snap_t) = t(i,j,k);
+    });
+}
+
+// Keep the tags within the water after a stage that may have clipped it
+void wsm6_tag_limit (const Box& box, const WSM6TagArrays& a)
+{
+    if (!a.on) { return; }
+    const auto tag = a.tag;
+    const auto q = a.q;
+    const auto sp = a.sp;
+    const int n = a.n;
+    const int nsp = a.nsp;
+    ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+        for (int m = 0; m < WSM6Tag::NumSpecies; ++m) {
+            if (sp[m] >= 0) { moisture_tag_limit_cell(tag, i, j, k, n, nsp, sp[m], q[m](i,j,k)); }
+        }
+    });
+}
+
+// Move the tags with the transfers of a stage, transfers(move, i, j, k) with move a
+// MoistureTagMove, from the snapshot taken at its start; then keep them within the water
+template <typename F>
+void wsm6_tag_apply (const Box& box, const WSM6TagArrays& a, F transfers)
+{
+    if (!a.on) { return; }
+    const auto tag = a.tag;
+    const auto snap = a.snap;
+    const auto sp = a.sp;
+    const int n = a.n;
+    const int nsp = a.nsp;
+    ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+        Real q0[WSM6Tag::NumSpecies];
+        for (int m = 0; m < WSM6Tag::NumSpecies; ++m) { q0[m] = snap(i,j,k,m); }
+        int spl[WSM6Tag::NumSpecies];
+        for (int m = 0; m < WSM6Tag::NumSpecies; ++m) { spl[m] = sp[m]; }
+        moisture_tag_transfers(tag, i, j, k, n, nsp, spl, q0, WSM6Tag::NumSpecies,
+                               [&] (const MoistureTagMove& move) { transfers(move, i, j, k); });
+    });
+    wsm6_tag_limit(box, a);
+}
+
+} // namespace
+
 void
 WSM6::Advance (const Real& dt_advance,
                const SolverChoice& sc)
@@ -881,9 +954,21 @@ WSM6::Advance (const Real& dt_advance,
     const MultiFab* inflow_saved = m_sed_inflow;
     auto inflow_col = (m_sed_inflow) ? m_columns.gather_one(*m_sed_inflow) : nullptr;
     m_sed_inflow = inflow_col.get();
+    auto tag_saved = m_tag_q;
+    if (tag_saved) { m_tag_q = m_columns.gather_one(*tag_saved); }
+    auto tag_accum_saved = m_tag_accum;
+    if (tag_accum_saved) { m_tag_accum = m_columns.gather_one(*tag_accum_saved); }
 
     AdvanceColumns(dt_advance, sc);
 
+    if (tag_saved) {
+        tag_saved->ParallelCopy(*m_tag_q, 0, 0, m_tag_q->nComp());
+        m_tag_q = tag_saved;
+    }
+    if (tag_accum_saved) {
+        tag_accum_saved->ParallelCopy(*m_tag_accum, 0, 0, m_tag_accum->nComp());
+        m_tag_accum = tag_accum_saved;
+    }
     m_sed_inflow = inflow_saved;
     sed_saved->ParallelCopy(*m_sed.down);
     m_sed.down = sed_saved;
@@ -923,6 +1008,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
     { amrex::ParmParse pp("erf");
       pp.queryAdd("use_wsm6_cpp_answer", use_wsm6_cpp_answer); }
     bool run_wsm6_fort = !use_wsm6_cpp_answer;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!run_wsm6_fort || !m_tag_q,
+        "WSM6: erf.moisture_tags needs the C++ scheme (erf.use_wsm6_cpp_answer = true); "
+        "the Fortran bridge does not move tagged water between species");
 
     // The Fortran bridge takes each box's k range as the whole column (the box top as the
     // model top, its bottom as the ground), so it needs boxes that do span it.
@@ -1259,6 +1347,37 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         auto const& pihtf_arr     = pihtf_fab.array();
         auto const& pgfrz_arr     = pgfrz_fab.array();
 
+        // Moisture tags (erf.moisture_tags): each stage below that moves water between
+        // species is followed by a kernel that moves the tags with it, every transfer taking
+        // the tagged fraction of the species it draws on when the stage starts (a snapshot
+        // of the water, tag_snap). The sedimentation hands the tags down each column
+        // (moisture_tag_sediment_column), from the masses before (tag_mold) and after.
+        const bool has_tags = static_cast<bool>(m_tag_q);
+        const auto tag_arr  = (has_tags) ? m_tag_q->array(mfi) : Array4<Real>{};
+        const int tg_n   = m_tags.n_tags;
+        const int tg_nsp = m_tags.n_species;
+        GpuArray<int,WSM6Tag::NumSpecies> tg_sp;
+        for (int m = 0; m < WSM6Tag::NumSpecies; ++m) { tg_sp[m] = m_tag_sp[m]; }
+        // Snapshot: the six species, in the order of WSM6Tag, then the temperature
+        FArrayBox tag_snap_fab;
+        FArrayBox tag_mold_fab;
+        if (has_tags) {
+            tag_snap_fab.resize(box, WSM6Tag::NumSpecies + 1, Arena_Used);
+            tag_mold_fab.resize(box, WSM6Sed::NumComps, Arena_Used);
+        }
+        const auto tag_snap = (has_tags) ? tag_snap_fab.array() : Array4<Real>{};
+        const auto tag_mold = (has_tags) ? tag_mold_fab.array() : Array4<Real>{};
+        constexpr int snap_t = WSM6TagArrays::snap_t;
+        WSM6TagArrays tags;
+        tags.on   = has_tags;
+        tags.tag  = tag_arr;
+        tags.snap = tag_snap;
+        tags.n    = tg_n;
+        tags.nsp  = tg_nsp;
+        tags.sp   = tg_sp;
+        tags.q    = {qv_arr, qc_arr, qi_arr, qr_arr, qs_arr, qg_arr};
+        tags.t    = t_arr;
+
         // Groups A-E: pre-loop setup
         // Clamp negative values (Group A)
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
@@ -1270,6 +1389,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             den_tmp_arr(i,j,k)  = den_arr(i,j,k);
             delz_tmp_arr(i,j,k) = delz_arr(i,j,k);
         });
+        wsm6_tag_limit(box, tags);
 
         // Group B: cpm, xl — computed once from initial state [lines 455-460]
         const Real xlv1_loc = m_xlv1;
@@ -1308,8 +1428,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
 
         for (int loop = 0; loop < wsm6_loops; ++loop) {
             if (inflow_arr) {
+                const int inflow_flag = m_sed.inflow_flag_comp();
                 ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
-                    if (inflow_arr(i,j,khi+1,WSM6Sed::NumComps) < Real(0.5)) { return; }
+                    if (inflow_arr(i,j,khi+1,inflow_flag) < Real(0.5)) { return; }
                     const Real fac = inflow_share / (den_arr(i,j,khi) * delz_arr(i,j,khi));
                     qi_arr(i,j,khi) += inflow_arr(i,j,khi+1,WSM6Sed::qi) * fac;
                     qr_arr(i,j,khi) += inflow_arr(i,j,khi+1,WSM6Sed::qr) * fac;
@@ -1317,6 +1438,17 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     qg_arr(i,j,khi) += inflow_arr(i,j,khi+1,WSM6Sed::qg) * fac;
                     for (int n = 0; n < WSM6Sed::NumComps; ++n) {
                         sed_arr(i,j,khi+1,n) += inflow_arr(i,j,khi+1,n) * inflow_share;
+                    }
+                    // The tagged ice, rain, snow and graupel that come in with them
+                    if (has_tags) {
+                        const int falling[WSM6Sed::NumComps] = {WSM6Tag::i, WSM6Tag::r, WSM6Tag::s, WSM6Tag::g};
+                        for (int t = 0; t < tg_n; ++t) {
+                            for (int n = 0; n < WSM6Sed::NumComps; ++n) {
+                                const int c = WSM6Sed::NumComps * (1 + t) + n;
+                                tag_arr(i,j,khi,t*tg_nsp+tg_sp[falling[n]]) += inflow_arr(i,j,khi+1,c) * fac;
+                                sed_arr(i,j,khi+1,c) += inflow_arr(i,j,khi+1,c) * inflow_share;
+                            }
+                        }
                     }
                 });
             }
@@ -1509,6 +1641,15 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     }
                 }
 
+                if (has_tags) {
+                    for (int k = klo; k <= khi; ++k) {
+                        const Real w = den_arr(i,j,k) * delz_arr(i,j,k);
+                        tag_mold(i,j,k,WSM6Sed::qr) = w * qr_arr(i,j,k);
+                        tag_mold(i,j,k,WSM6Sed::qs) = w * qs_arr(i,j,k);
+                        tag_mold(i,j,k,WSM6Sed::qg) = w * qg_arr(i,j,k);
+                    }
+                }
+
                 // The face fluxes are what the cells above each face lose: add the
                 // top-down sums of rho*q*dz now, and subtract them after G5d.
                 sedimentation_add_column_sums(sed_arr, WSM6Sed::qr, i, j, klo, khi, Real(1.0),
@@ -1579,6 +1720,22 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 sedimentation_add_column_sums(sed_arr, WSM6Sed::qg, i, j, klo, khi, Real(-1.0),
                     [&](int k) { return den_arr(i,j,k) * qg_arr(i,j,k) * delz_arr(i,j,k); });
 
+                if (has_tags) {
+                    auto w = [&] (int k) { return den_arr(i,j,k) * delz_arr(i,j,k); };
+                    moisture_tag_sediment_column(tag_arr, i, j, klo, khi, tg_n, tg_nsp, tg_sp[WSM6Tag::r],
+                        [&] (int k) { return tag_mold(i,j,k,WSM6Sed::qr); },
+                        [&] (int k) { return w(k) * qr_arr(i,j,k); }, w,
+                        sed_arr, WSM6Sed::NumComps + WSM6Sed::qr, WSM6Sed::NumComps);
+                    moisture_tag_sediment_column(tag_arr, i, j, klo, khi, tg_n, tg_nsp, tg_sp[WSM6Tag::s],
+                        [&] (int k) { return tag_mold(i,j,k,WSM6Sed::qs); },
+                        [&] (int k) { return w(k) * qs_arr(i,j,k); }, w,
+                        sed_arr, WSM6Sed::NumComps + WSM6Sed::qs, WSM6Sed::NumComps);
+                    moisture_tag_sediment_column(tag_arr, i, j, klo, khi, tg_n, tg_nsp, tg_sp[WSM6Tag::g],
+                        [&] (int k) { return tag_mold(i,j,k,WSM6Sed::qg); },
+                        [&] (int k) { return w(k) * qg_arr(i,j,k); }, w,
+                        sed_arr, WSM6Sed::NumComps + WSM6Sed::qg, WSM6Sed::NumComps);
+                }
+
                 // G5e: slab fall fluxes at the lower boundary
                 delqrs1_arr(i,j,0) = delqrs1_col / delz_arr(i,j,klo) / dtcld;
                 delqrs2_arr(i,j,0) = delqrs2_col / delz_arr(i,j,klo) / dtcld;
@@ -1623,6 +1780,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     work1_g_arr(i,j,k));
             });
 
+            wsm6_tag_snapshot(box, tags);
             // G7: melting (T>T0 only) [lines 665-704]
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
@@ -1677,6 +1835,11 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 }
             });
 
+            wsm6_tag_apply(box, tags, [=] AMREX_GPU_DEVICE (const MoistureTagMove& move, int i, int j, int k) {
+                move(-psmlt_arr(i,j,k), WSM6Tag::s, WSM6Tag::r);
+                move(-pgmlt_arr(i,j,k), WSM6Tag::g, WSM6Tag::r);
+            });
+
             // G8: cloud ice sedimentation/fallout [lines 708-735]
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (qi_arr(i,j,k) <= Real(0.0)) {
@@ -1725,6 +1888,12 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     denqci_col(kk) = denqci_arr(i,j,k);
                 }
 
+                if (has_tags) {
+                    for (int k = klo; k <= khi; ++k) {
+                        tag_mold(i,j,k,WSM6Sed::qi) = den_arr(i,j,k) * delz_arr(i,j,k) * qi_arr(i,j,k);
+                    }
+                }
+
                 // Face fluxes, as for G5: the top-down sums before, minus those after
                 sedimentation_add_column_sums(sed_arr, WSM6Sed::qi, i, j, klo, khi, Real(1.0),
                     [&](int k) { return den_arr(i,j,k) * qi_arr(i,j,k) * delz_arr(i,j,k); });
@@ -1745,6 +1914,14 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 }
                 sedimentation_add_column_sums(sed_arr, WSM6Sed::qi, i, j, klo, khi, Real(-1.0),
                     [&](int k) { return den_arr(i,j,k) * qi_arr(i,j,k) * delz_arr(i,j,k); });
+
+                if (has_tags) {
+                    auto w = [&] (int k) { return den_arr(i,j,k) * delz_arr(i,j,k); };
+                    moisture_tag_sediment_column(tag_arr, i, j, klo, khi, tg_n, tg_nsp, tg_sp[WSM6Tag::i],
+                        [&] (int k) { return tag_mold(i,j,k,WSM6Sed::qi); },
+                        [&] (int k) { return w(k) * qi_arr(i,j,k); }, w,
+                        sed_arr, WSM6Sed::NumComps + WSM6Sed::qi, WSM6Sed::NumComps);
+                }
 
                 delqi_arr(i,j,0) = delqi_col / delz_arr(i,j,klo) / dtcld;
                 fallc_arr(i,j,klo) = delqi_arr(i,j,0);
@@ -1784,6 +1961,8 @@ WSM6::AdvanceColumns (const Real& dt_advance,
 
             constexpr Real pi = Real(3.141592653589793238462643383279502884);
 
+            wsm6_tag_limit(box, tags);
+            wsm6_tag_snapshot(box, tags);
             // G10: instantaneous phase changes [lines 774-830]
             // WSM6-CPP TAG: PHASE
             //   legacy_group: G10
@@ -1843,6 +2022,13 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     qr_arr(i,j,k) = qr_arr(i,j,k) - pfrzdtr;
                 }
             });
+            wsm6_tag_apply(box, tags, [=] AMREX_GPU_DEVICE (const MoistureTagMove& move, int i, int j, int k) {
+                move(pimlt_arr(i,j,k), WSM6Tag::i, WSM6Tag::c);
+                move(pihmf_arr(i,j,k), WSM6Tag::c, WSM6Tag::i);
+                move(pihtf_arr(i,j,k), WSM6Tag::c, WSM6Tag::i);
+                move(pgfrz_arr(i,j,k), WSM6Tag::r, WSM6Tag::g);
+            });
+
             // G11: third slope_wsm6 call [lines 836-844]
             // WSM6-CPP TAG: SLOPE3
             //   legacy_group: G11
@@ -2328,6 +2514,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     }
                 }
             });
+            wsm6_tag_snapshot(box, tags);
             // G14: mass conservation check and state update [lines 1200-1388]
             // WSM6-CPP TAG: UPDATE
             //   legacy_group: G14
@@ -2559,6 +2746,50 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     t_arr(i,j,k) = t_arr(i,j,k) - xlwork2 / cpm_arr(i,j,k) * dtcld;
                 }
             });
+            // The transfers of G14, with its rates as scaled there, its branch and its
+            // delta2 and delta3 from the water and temperature it started with
+            {
+                const Real dtcld_l = dtcld;
+                wsm6_tag_apply(box, tags, [=] AMREX_GPU_DEVICE (const MoistureTagMove& move, int i, int j, int k) {
+                    const Real qr0 = tag_snap(i,j,k,WSM6Tag::r);
+                    const Real qs0 = tag_snap(i,j,k,WSM6Tag::s);
+                    const Real d2 = (qr0 < Real(1.0e-4) && qs0 < Real(1.0e-4)) ? Real(1.0) : Real(0.0);
+                    const Real d3 = (qr0 < Real(1.0e-4)) ? Real(1.0) : Real(0.0);
+                    const Real dt_l = dtcld_l;
+                    move(praut_arr(i,j,k)*dt_l, WSM6Tag::c, WSM6Tag::r);
+                    move(pracw_arr(i,j,k)*dt_l, WSM6Tag::c, WSM6Tag::r);
+                    move(prevp_arr(i,j,k)*dt_l, WSM6Tag::v, WSM6Tag::r);
+                    if (tag_snap(i,j,k,snap_t) <= Real(t0c)) {
+                        move(paacw_arr(i,j,k)*dt_l, WSM6Tag::c, WSM6Tag::s);
+                        move(paacw_arr(i,j,k)*dt_l, WSM6Tag::c, WSM6Tag::g);
+                        move(piacr_arr(i,j,k)*d3*dt_l, WSM6Tag::r, WSM6Tag::s);
+                        move(piacr_arr(i,j,k)*(Real(1.0)-d3)*dt_l, WSM6Tag::r, WSM6Tag::g);
+                        move(pgacr_arr(i,j,k)*dt_l, WSM6Tag::r, WSM6Tag::g);
+                        move(psacr_arr(i,j,k)*d2*dt_l, WSM6Tag::r, WSM6Tag::s);
+                        move(psacr_arr(i,j,k)*(Real(1.0)-d2)*dt_l, WSM6Tag::r, WSM6Tag::g);
+                        move(psaut_arr(i,j,k)*dt_l, WSM6Tag::i, WSM6Tag::s);
+                        move(pigen_arr(i,j,k)*dt_l, WSM6Tag::v, WSM6Tag::i);
+                        move(pidep_arr(i,j,k)*dt_l, WSM6Tag::v, WSM6Tag::i);
+                        move(praci_arr(i,j,k)*d3*dt_l, WSM6Tag::i, WSM6Tag::s);
+                        move(praci_arr(i,j,k)*(Real(1.0)-d3)*dt_l, WSM6Tag::i, WSM6Tag::g);
+                        move(psaci_arr(i,j,k)*dt_l, WSM6Tag::i, WSM6Tag::s);
+                        move(pgaci_arr(i,j,k)*dt_l, WSM6Tag::i, WSM6Tag::g);
+                        move(psdep_arr(i,j,k)*dt_l, WSM6Tag::v, WSM6Tag::s);
+                        move(pgdep_arr(i,j,k)*dt_l, WSM6Tag::v, WSM6Tag::g);
+                        move(pgaut_arr(i,j,k)*dt_l, WSM6Tag::s, WSM6Tag::g);
+                        move(pracs_arr(i,j,k)*(Real(1.0)-d2)*dt_l, WSM6Tag::s, WSM6Tag::g);
+                        move(pgacs_arr(i,j,k)*dt_l, WSM6Tag::s, WSM6Tag::g);
+                    } else {
+                        move(Real(2.0)*paacw_arr(i,j,k)*dt_l, WSM6Tag::c, WSM6Tag::r);
+                        move(pseml_arr(i,j,k)*dt_l, WSM6Tag::r, WSM6Tag::s);
+                        move(pgeml_arr(i,j,k)*dt_l, WSM6Tag::r, WSM6Tag::g);
+                        move(psevp_arr(i,j,k)*dt_l, WSM6Tag::v, WSM6Tag::s);
+                        move(pgevp_arr(i,j,k)*dt_l, WSM6Tag::v, WSM6Tag::g);
+                        move(pgacs_arr(i,j,k)*dt_l, WSM6Tag::s, WSM6Tag::g);
+                    }
+                });
+            }
+
             // G15: second qsat computation [lines 1390-1420]
             // WSM6-CPP TAG: QSAT2
             //   legacy_group: G15
@@ -2585,6 +2816,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   process: Condensation/evaporation update
             //   compare_vars: pcond, t, qv, qc, qsat
             if (m_do_cond) {
+                wsm6_tag_snapshot(box, tags);
                 ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     const Real workcond = wsm6_conden(
                         t_arr(i,j,k), qv_arr(i,j,k), qsatw_arr(i,j,k),
@@ -2607,6 +2839,13 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 });
             }
 
+            if (m_do_cond) {
+                const Real dtcld_l = dtcld;
+                wsm6_tag_apply(box, tags, [=] AMREX_GPU_DEVICE (const MoistureTagMove& move, int i, int j, int k) {
+                    move(pcond_arr(i,j,k)*dtcld_l, WSM6Tag::v, WSM6Tag::c);
+                });
+            }
+
             // G17: padding for small values [lines 1444-1449]
             // WSM6-CPP TAG: CLIP
             //   legacy_group: G17
@@ -2616,6 +2855,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 if (qc_arr(i,j,k) <= Real(qmin)) qc_arr(i,j,k) = Real(0.0);
                 if (qi_arr(i,j,k) <= Real(qmin)) qi_arr(i,j,k) = Real(0.0);
             });
+            wsm6_tag_limit(box, tags);
 
         }
 #ifdef ERF_USE_WSM6_FORT
@@ -2629,6 +2869,35 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 graupel_arr(i,j,klo) += graupacc_arr(i,j,0);
                 precip_arr(i,j,klo)  += rainacc_arr(i,j,0);
             });
+
+            // Each tag set's share of what fell: the tagged fraction of the amount of each
+            // species through the ground (recorded with the sedimentation), so that the tag
+            // sets' shares add up to the scheme's own accumulations where the tags label all
+            // the water
+            if (m_tag_accum) {
+                const auto& tag_acc = m_tag_accum->array(mfi);
+                const int n_tags = m_tags.n_tags;
+                ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
+                    using namespace MoistureTagAccum;
+                    const Real d_i = sed_arr(i,j,klo,WSM6Sed::qi);
+                    const Real d_r = sed_arr(i,j,klo,WSM6Sed::qr);
+                    const Real d_s = sed_arr(i,j,klo,WSM6Sed::qs);
+                    const Real d_g = sed_arr(i,j,klo,WSM6Sed::qg);
+                    for (int t = 0; t < n_tags; ++t) {
+                        const int c = WSM6Sed::NumComps * (1 + t);
+                        const int a = t * NumKinds;
+                        const Real t_i = sed_arr(i,j,klo,c + WSM6Sed::qi);
+                        const Real t_r = sed_arr(i,j,klo,c + WSM6Sed::qr);
+                        const Real t_s = sed_arr(i,j,klo,c + WSM6Sed::qs);
+                        const Real t_g = sed_arr(i,j,klo,c + WSM6Sed::qg);
+                        tag_acc(i,j,klo,a + rain)    += rainonly_arr(i,j,0) * moisture_tag_share(t_r, d_r);
+                        tag_acc(i,j,klo,a + snow)    += snowonly_arr(i,j,0) * moisture_tag_share(t_s, d_s);
+                        tag_acc(i,j,klo,a + graupel) += graupacc_arr(i,j,0) * moisture_tag_share(t_g, d_g);
+                        tag_acc(i,j,klo,a + precip)  += rainacc_arr(i,j,0)
+                            * moisture_tag_share(t_i + t_r + t_s + t_g, d_i + d_r + d_s + d_g);
+                    }
+                });
+            }
         }
     }
 }

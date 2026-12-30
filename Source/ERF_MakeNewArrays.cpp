@@ -980,7 +980,9 @@ ERF::update_diffusive_arrays (int lev, const BoxArray& ba, const DistributionMap
         }
 
         if (l_use_moist) {
-            SFS_q1fx3_lev[lev] = std::make_unique<MultiFab>( convert(ba,IntVect(0,0,1)), dm, 1, IntVect(1,1,1) );
+            // With moisture tags, component 1+k holds tag set k's share of the surface vapor flux
+            const int ncomp_q1fx3 = 1 + (moisture_tags ? moisture_tags->n_tags() : 0);
+            SFS_q1fx3_lev[lev] = std::make_unique<MultiFab>( convert(ba,IntVect(0,0,1)), dm, ncomp_q1fx3, IntVect(1,1,1) );
             SFS_q2fx3_lev[lev] = std::make_unique<MultiFab>( convert(ba,IntVect(0,0,1)), dm, 1, IntVect(1,1,1) );
             SFS_q1fx3_lev[lev]->setVal(zero);
             SFS_q2fx3_lev[lev]->setVal(zero);

@@ -36,6 +36,15 @@ void Kessler::Copy_Micro_to_State (MultiFab& cons)
             states_arr(i,j,k,RhoQ2_comp)    = rho_arr(i,j,k)*qc_arr(i,j,k);
             states_arr(i,j,k,RhoQ3_comp)    = rho_arr(i,j,k)*qp_arr(i,j,k);
         });
+
+        if (m_tag_q) {
+            const auto tag_arr = m_tag_q->const_array(mfi);
+            const int first = m_tags.first_comp;
+            ParallelFor(box3d, m_tags.n_comps(), [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
+            {
+                states_arr(i,j,k,first+n) = rho_arr(i,j,k)*tag_arr(i,j,k,n);
+            });
+        }
     }
 
     // Fill interior ghost cells and periodic boundaries

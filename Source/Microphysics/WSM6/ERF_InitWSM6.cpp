@@ -41,8 +41,36 @@ WSM6::Init (const MultiFab& cons_in,
         mic_fab_vars[ivar]->setVal(0.0);
     }
 
-    m_sed.define(cons_in.boxArray(), cons_in.DistributionMap(),
-                 {RhoQ3_comp, RhoQ4_comp, RhoQ5_comp, RhoQ6_comp});
+    // The falling species, then those of each tag set (WSM6Sed)
+    Vector<int> sed_comps{RhoQ3_comp, RhoQ4_comp, RhoQ5_comp, RhoQ6_comp};
+    if (m_tags.active()) {
+        const int falling[WSM6Sed::NumComps] = {WSM6Tag::i, WSM6Tag::r, WSM6Tag::s, WSM6Tag::g};
+        for (int t = 0; t < m_tags.n_tags; ++t) {
+            for (int n = 0; n < WSM6Sed::NumComps; ++n) {
+                sed_comps.push_back(m_tags.tag_comp(t, m_tag_sp[falling[n]]));
+            }
+        }
+        m_tag_q = std::make_shared<MultiFab>(cons_in.boxArray(), cons_in.DistributionMap(),
+                                             m_tags.n_comps(), cons_in.nGrowVect(),
+                                             MFInfo().SetArena(Arena_Used));
+        m_tag_q->setVal(0.0);
+    } else {
+        m_tag_q.reset();
+    }
+    // The aliases first, then the data they alias
+    m_tag_accum_comp.clear();
+    m_tag_accum.reset();
+    if (m_tags.active()) {
+        const int n_accum = MoistureTagAccum::NumKinds * m_tags.n_tags;
+        m_tag_accum = std::make_shared<MultiFab>(cons_in.boxArray(), cons_in.DistributionMap(),
+                                                 n_accum, cons_in.nGrowVect(),
+                                                 MFInfo().SetArena(Arena_Used));
+        m_tag_accum->setVal(0.0);
+        for (int n = 0; n < n_accum; ++n) {
+            m_tag_accum_comp.push_back(std::make_shared<MultiFab>(*m_tag_accum, amrex::make_alias, n, 1));
+        }
+    }
+    m_sed.define(cons_in.boxArray(), cons_in.DistributionMap(), sed_comps);
 
     nlev = m_geom.Domain().length(2);
     zlo = m_geom.Domain().smallEnd(2);
@@ -89,6 +117,15 @@ WSM6::Copy_State_to_Micro (const MultiFab& cons_in,
                 states, base_array, rho, theta, tabs, pres, qv, qc, qi, qr,
                 qs, qg, rdOcp, use_anelastic_reference_pressure, i, j, k);
         });
+
+        if (m_tag_q) {
+            const auto tags = m_tag_q->array(mfi);
+            const int first = m_tags.first_comp;
+            ParallelFor(box3d, m_tags.n_comps(), [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
+            {
+                tags(i,j,k,n) = states(i,j,k,first+n) / states(i,j,k,Rho_comp);
+            });
+        }
     }
 }
 

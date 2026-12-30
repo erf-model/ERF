@@ -5,6 +5,7 @@
 #include <ERF_TimeInterpolatedData.H>
 #include <ERF_FillPatcher.H>
 #include <ERF_Utils.H>
+#include "ERF_MoistureTagInterp.H"
 
 using namespace amrex;
 
@@ -425,7 +426,8 @@ scale_by_detJ (MultiFab& mf, const IntVect& ng, const MultiFab& detJ, const Geom
  * The components of a patch (holding the conserved components scomp to scomp+ncomp-1, starting
  * at 0) that are filled as the specific quantity S = (rho S)/rho rather than as rho S: every one
  * after Rho_comp and RhoTheta_comp but RhoQ1_comp with moisture (which, like rho and rho theta,
- * is filled as a perturbation from the base state).  None unless Rho_comp is among them.
+ * is filled as a perturbation from the base state) and the moisture tags filled in ratio form
+ * (MoistureTagInterp).  None unless Rho_comp is among them.
  */
 struct SpecificComps
 {
@@ -433,7 +435,7 @@ struct SpecificComps
     int ir = -1;                   // Rho_comp in the patch
     bool any = false;
 
-    SpecificComps (int scomp, int ncomp, bool moist)
+    SpecificComps (int scomp, int ncomp, bool moist, const MoistureTagInterp* tags = nullptr)
     {
         Vector<int> h(ncomp, 0);
         ir = Rho_comp - scomp;
@@ -441,6 +443,8 @@ struct SpecificComps
             for (int n = 0; n < ncomp; ++n) {
                 const int c = scomp + n;
                 if (c == Rho_comp || c == RhoTheta_comp || (moist && c == RhoQ1_comp)) { continue; }
+                // The moisture tags are filled from their water species (MoistureTagInterp)
+                if (tags && tags->fills(c)) { continue; }
                 h[n] = 1;
                 any  = true;
             }
@@ -620,7 +624,10 @@ ERF::FillPatchTwoLevelsCons (int lev, MultiFab& mf, const IntVect& nghost, Real 
 
     const bool l_pert = perturbational_interp && perturbational && (has_r || has_rt || has_qv);
 
-    if (!l_pert && !volume_weighted) {
+    // The moisture tags are filled in ratio form from their water species
+    MoistureTagInterp tag_interp(solverChoice.moisture_tag_layout, scomp, ncomp, refRatio(lev-1));
+
+    if (!l_pert && !volume_weighted && !tag_interp.active()) {
         FillPatchTwoLevels(mf, nghost, IntVect(0,0,0), time, cmf, ctime, fmf, ftime,
                            scomp, dcomp, ncomp, geom[lev-1], geom[lev],
                            refRatio(lev-1), mapper, domain_bcs_type, bccomp);
@@ -644,7 +651,7 @@ ERF::FillPatchTwoLevelsCons (int lev, MultiFab& mf, const IntVect& nghost, Real 
     // The scalars (rho S) are filled as S = (rho S)/rho, multiplied by the fine density after,
     //    so that a uniform S stays uniform whatever the density fill; filling the valid cells
     //    (volume_weighted), each coarse cell's amount is then restored (conserve_specific)
-    const SpecificComps sc(scomp, ncomp, l_moist);
+    const SpecificComps sc(scomp, ncomp, l_moist, &tag_interp);
     const int* skip = (sc.any) ? sc.mask.data() : nullptr;
     std::unique_ptr<MultiFab> crse_saved;
     const bool l_detJ = volume_weighted && volume_weighted_interp();
@@ -652,6 +659,7 @@ ERF::FillPatchTwoLevelsCons (int lev, MultiFab& mf, const IntVect& nghost, Real 
     const MultiFab* detJ_c = (l_detJ) ? detJ_cc[lev-1].get() : nullptr;
 
     auto pre_interp  = [&] (MultiFab& crse_patch, int, int) {
+        tag_interp.save(crse_patch);
         convert_specific(crse_patch, IntVect(0), everywhere, sc, true);
         if (volume_weighted && sc.any) {
             crse_saved = std::make_unique<MultiFab>(crse_patch.boxArray(), crse_patch.DistributionMap(),
@@ -678,6 +686,7 @@ ERF::FillPatchTwoLevelsCons (int lev, MultiFab& mf, const IntVect& nghost, Real 
                               detJ_f, detJ_c, fgeom, cgeom);
             crse_saved.reset();
         }
+        tag_interp.apply(fine_patch, IntVect(0), everywhere);
     };
 
     PhysBCFunctUseCoarseGhost erfbc(*cmf[0], nghost, IntVect(0,0,0), refRatio(lev-1), mapper);
@@ -709,7 +718,10 @@ ERF::InterpFromCoarseLevelCons (int lev, MultiFab& mf, const IntVect& nghost, co
     const int ncomp = mf.nComp();
     const int iqv = (solverChoice.moisture_type != MoistureType::None) ? RhoQ1_comp : -1;
 
-    if (!perturbational_interp && !volume_weighted) {
+    // The moisture tags are filled in ratio form from their water species
+    MoistureTagInterp tag_interp(solverChoice.moisture_tag_layout, 0, ncomp, refRatio(lev-1));
+
+    if (!perturbational_interp && !volume_weighted && !tag_interp.active()) {
         InterpFromCoarseLevel(mf, nghost, IntVect(0,0,0), cmf, 0, 0, ncomp,
                               geom[lev-1], geom[lev], refRatio(lev-1), mapper,
                               domain_bcs_type, BCVars::cons_bc);
@@ -734,7 +746,7 @@ ERF::InterpFromCoarseLevelCons (int lev, MultiFab& mf, const IntVect& nghost, co
     //
     // The scalars (rho S) are filled as S = (rho S)/rho and multiplied by the fine density after
     //    (see FillPatchTwoLevelsCons)
-    const SpecificComps sc(0, ncomp, iqv >= 0);
+    const SpecificComps sc(0, ncomp, iqv >= 0, &tag_interp);
     const int* skip = (sc.any) ? sc.mask.data() : nullptr;
     std::unique_ptr<MultiFab> crse_saved;
     const bool l_detJ = volume_weighted && volume_weighted_interp();
@@ -742,6 +754,7 @@ ERF::InterpFromCoarseLevelCons (int lev, MultiFab& mf, const IntVect& nghost, co
     const MultiFab* detJ_c = (l_detJ) ? detJ_cc[lev-1].get() : nullptr;
 
     auto pre_interp = [&] (MultiFab& crse_patch, int, int) {
+        tag_interp.save(crse_patch);
         convert_specific(crse_patch, crse_patch.nGrowVect(), everywhere, sc, true);
         if (volume_weighted && sc.any) {
             crse_saved = std::make_unique<MultiFab>(crse_patch.boxArray(), crse_patch.DistributionMap(),
@@ -785,4 +798,5 @@ ERF::InterpFromCoarseLevelCons (int lev, MultiFab& mf, const IntVect& nghost, co
     if (crse_saved) {
         conserve_specific(mf, *crse_saved, sc, refRatio(lev-1), detJ_f, detJ_c, fgeom, cgeom);
     }
+    tag_interp.apply(mf, nghost, fdomain_g);
 }

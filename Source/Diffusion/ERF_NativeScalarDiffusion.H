@@ -18,6 +18,7 @@ struct NativeScalarDiffusionPolicy
     bool is_moist   = false;
     bool is_q1      = false;
     bool is_q2      = false;
+    int  qv_tag     = -1;   // the tag set, for a moisture tag of the water vapor
     bool scale_raw_vertical_flux = false;
 };
 
@@ -32,10 +33,15 @@ ResolveNativeScalarDiffusionPolicy (const int qty_comp, const DiffChoice& choice
     policy.bc_comp     = cons_bc_comp(qty_comp);
     policy.is_theta = (qty_comp == RhoTheta_comp);
     // Water identity determines molecular diffusion, independently of ownership
-    // and eligibility for the implicit turbulent vertical solve.
-    policy.is_moist = (qty_comp >= RhoQ1_comp && qty_comp < (RhoQ1_comp + choice.n_qstate_moist));
+    // and eligibility for the implicit turbulent vertical solve.  A moisture tag is
+    // tagged water and diffuses as its water species does.
+    policy.is_moist = (qty_comp >= RhoQ1_comp && qty_comp < (RhoQ1_comp + choice.n_qstate_moist)) ||
+                      choice.is_moisture_tag(qty_comp);
     policy.is_q1    = (qty_comp == RhoQ1_comp);
     policy.is_q2    = (qty_comp == RhoQ2_comp);
+    // A tag of the water vapor takes its share of the vapor's surface flux, which is
+    // component 1 + qv_tag of the surface flux arrays (MoistureTags::split_surface_moisture_flux)
+    policy.qv_tag   = choice.qv_tag_set(qty_comp);
     policy.scale_raw_vertical_flux =
         (policy.is_theta || qty_comp == RhoKE_comp || choice.implicit_q(qty_comp));
 
@@ -61,7 +67,8 @@ ResolveNativeScalarDiffusionPolicy (const int qty_comp, const DiffChoice& choice
     } else {
         // Every q-state, including future appended species, uses the Q eddy
         // category. Molecular diffusion is defined for the moisture species
-        // (number concentrations included), not for appended non-moist species.
+        // (number concentrations included) and the moisture tags, not for appended
+        // non-moist species.
         policy.coefficients.eddy_h_comp = EddyDiff::Q_h;
         policy.coefficients.eddy_v_comp = EddyDiff::Q_v;
         if (policy.is_moist) {
@@ -107,14 +114,18 @@ MakeNativeScalarDiffusionFluxPolicy_N (const NativeScalarDiffusionPolicy& native
         flux_policy.diagnostic.enabled = true;
         flux_policy.diagnostic.write_on_surface = true;
         flux_policy.diagnostic.z = qfx2_z;
+    } else if (native_policy.qv_tag >= 0) {
+        flux_policy.prescribed.use_z_on_side = true;
+        flux_policy.prescribed.z = CArr(qfx1_z);
+        flux_policy.prescribed.z_comp = 1 + native_policy.qv_tag;
     }
     return flux_policy;
 }
 
 /** Molecular diffusivity by primitive component for the implicit vertical
  * solve and the EB diffusion (ERF_SetupVertDiff.H): theta, every passive scalar
- * (all NSCALARS of them) and the moisture species (number concentrations
- * included); everything else -- KE, and any non-moist species a scheme appends
+ * (all NSCALARS of them), the moisture species (number concentrations
+ * included) and the moisture tags; everything else -- KE, and any non-moist species a scheme appends
  * after its moisture species -- is left at zero. With erf.molec_diff_type =
  * Constant or ConstantAlpha these are the coefficients
  * ResolveNativeScalarDiffusionPolicy() gives the explicit paths. */
@@ -130,6 +141,10 @@ VerticalMolecularAlphaByPrim (const DiffChoice& choice)
         alpha_eff[PrimScalar_comp + n] = alpha_C_eff;
     }
     for (int i = PrimQ1_comp; i < PrimQ1_comp + choice.n_qstate_moist; ++i) {
+        alpha_eff[i] = alpha_C_eff;
+    }
+    const int first_tag = PrimQ1_comp + choice.n_qstate_moist + choice.n_qstate_nonmoist;
+    for (int i = first_tag; i < first_tag + choice.n_qstate_tags; ++i) {
         alpha_eff[i] = alpha_C_eff;
     }
     return alpha_eff;

@@ -22,6 +22,16 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
     auto domain  = m_geom.Domain();
     int k_lo = domain.smallEnd(2);
     int k_hi = domain.bigEnd(2);
+
+    // The moisture tags move with the water they belong to: each transfer between vapor,
+    // cloud water and rain takes from every tag its share of the species the water leaves
+    // (its tagged fraction there) and gives it to the same tag of the species it enters
+    const bool has_tags = static_cast<bool>(m_tag_q);
+    const int n_tags = m_tags.n_tags;
+    const int n_sp   = m_tags.n_species;
+    const int sp_v   = m_tag_sp_v;
+    const int sp_c   = m_tag_sp_c;
+    const int sp_r   = m_tag_sp_r;
     if (solverChoice.moisture_type == MoistureType::Kessler)
     {
         MultiFab fz;
@@ -48,6 +58,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
             auto pres_array  = mic_fab_vars[MicVar_Kess::pres]->array(mfi);
             auto theta_array = mic_fab_vars[MicVar_Kess::theta]->array(mfi);
             auto rho_array   = mic_fab_vars[MicVar_Kess::rho]->array(mfi);
+            auto tag_array   = (has_tags) ? m_tag_q->array(mfi) : Array4<Real>{};
 
             auto tbx = mfi.tilebox();
 
@@ -58,6 +69,9 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                 qv_array(i,j,k) = std::max(Real(0), qv_array(i,j,k));
                 qc_array(i,j,k) = std::max(Real(0), qc_array(i,j,k));
                 qp_array(i,j,k) = std::max(Real(0), qp_array(i,j,k));
+                const Real qv_old = qv_array(i,j,k);
+                const Real qc_old = qc_array(i,j,k);
+                const Real qp_old = qp_array(i,j,k);
 
                 Real qsat_local, dtqsat_local;
                 Real pressure = pres_array(i,j,k);
@@ -93,6 +107,30 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                 qp_array(i,j,k) = std::max(Real(0), qp_array(i,j,k));
 
                 qt_array(i,j,k) = qv_array(i,j,k) + qc_array(i,j,k);
+
+                if (has_tags) {
+                    // The saturation adjustment and rain evaporation draw on the water as
+                    // it was; the conversion to rain draws on the cloud water once adjusted
+                    const Real qc_adj = qc_old + source_terms.dq_vapor_to_cloud
+                                               - source_terms.dq_cloud_to_vapor;
+                    for (int t = 0; t < n_tags; ++t) {
+                        Real& tv = tag_array(i,j,k,t*n_sp+sp_v);
+                        Real& tc = tag_array(i,j,k,t*n_sp+sp_c);
+                        Real& tr = tag_array(i,j,k,t*n_sp+sp_r);
+                        const Real dvc = source_terms.dq_vapor_to_cloud * moisture_tag_share(tv, qv_old);
+                        const Real dcv = source_terms.dq_cloud_to_vapor * moisture_tag_share(tc, qc_old);
+                        const Real drv = source_terms.dq_rain_to_vapor  * moisture_tag_share(tr, qp_old);
+                        tv += -dvc + dcv + drv;
+                        tc +=  dvc - dcv;
+                        tr += -drv;
+                        const Real dcr = source_terms.dq_cloud_to_rain * moisture_tag_share(tc, qc_adj);
+                        tc -= dcr;
+                        tr += dcr;
+                    }
+                    moisture_tag_limit_cell(tag_array, i, j, k, n_tags, n_sp, sp_v, qv_array(i,j,k));
+                    moisture_tag_limit_cell(tag_array, i, j, k, n_tags, n_sp, sp_c, qc_array(i,j,k));
+                    moisture_tag_limit_cell(tag_array, i, j, k, n_tags, n_sp, sp_r, qp_array(i,j,k));
+                }
             });
         }
 
@@ -108,7 +146,13 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
         const bool fill_qp_z_ghosts = sedimentation_needs_z_ghost_fill(ba, k_lo, k_hi);
         if (fill_qp_z_ghosts) {
             mic_fab_vars[MicVar_Kess::qp]->FillBoundary(IntVect(0,0,1), m_geom.periodicity());
+            if (has_tags) { m_tag_q->FillBoundary(IntVect(0,0,1), m_geom.periodicity()); }
         }
+
+        // The rain of each tag set falls with the rain: through each face, the rain flux
+        // times the tagged fraction of the rain of the cell it drains
+        MultiFab fz_tag;
+        if (has_tags) { fz_tag.define(fz.boxArray(), fz.DistributionMap(), n_tags, 0); }
 
         auto const& ma_rho_arr = mic_fab_vars[MicVar_Kess::rho]->const_arrays();
         auto const& ma_qp_arr = mic_fab_vars[MicVar_Kess::qp]->const_arrays();
@@ -196,6 +240,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
             // first substep.
             if (fill_qp_z_ghosts && nsub > 0) {
                 mic_fab_vars[MicVar_Kess::qp]->FillBoundary(IntVect(0,0,1), m_geom.periodicity());
+                if (has_tags) { m_tag_q->FillBoundary(IntVect(0,0,1), m_geom.periodicity()); }
             }
 
 #ifdef _OPENMP
@@ -213,6 +258,9 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                 const Real inv_dt = Real(1) / dt;
 
                 const auto dJ_array = (m_detJ_cc) ? m_detJ_cc->const_array(mfi) : Array4<const Real>{};
+                const auto tag_array = (has_tags) ? m_tag_q->array(mfi) : Array4<Real>{};
+                const auto fzt_array = (has_tags) ? fz_tag.array(mfi) : Array4<Real>{};
+                const auto tag_accum_array = (m_tag_accum) ? m_tag_accum->array(mfi) : Array4<Real>{};
 
                 const Box& tbx = mfi.tilebox();
                 const Box& tbz = mfi.tilebox(IntVect(0,0,1),IntVect(0));
@@ -247,9 +295,22 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                         fz_array(i,j,k) = inflow_array(i,j,k,0) * inv_dt;
                     }
 
+                    if (has_tags) {
+                        const bool inflow_face = inflow_array && inflow_array(i,j,k,inflow_flag) > Real(0.5);
+                        const Real share_qp = std::max(Real(0), qp_array(i,j,donor_k));
+                        for (int t = 0; t < n_tags; ++t) {
+                            fzt_array(i,j,k,t) = (inflow_face)
+                                ? inflow_array(i,j,k,1+t) * inv_dt
+                                : fz_array(i,j,k) * moisture_tag_share(tag_array(i,j,donor_k,t*n_sp+sp_r), share_qp);
+                        }
+                    }
+
                     // Record the flux the cell update below uses, after its small-value cutoff
                     if (!kessler_is_small_sedimentation_value(fz_array(i,j,k))) {
                         sed_array(i,j,k,0) += fz_array(i,j,k) * dtn;
+                        if (has_tags) {
+                            for (int t = 0; t < n_tags; ++t) { sed_array(i,j,k,1+t) += fzt_array(i,j,k,t) * dtn; }
+                        }
                     }
 
                     if(k==k_lo){
@@ -257,6 +318,12 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                         // increment converted to liquid-water depth.
                         rain_accum_array(i,j,k) = rain_accum_array(i,j,k)
                                                 + kessler_rain_accumulation_increment(fz_array(i,j,k) * dtn);
+                        // and each tag set's share of it, from the tagged flux
+                        if (tag_accum_array) {
+                            for (int t = 0; t < n_tags; ++t) {
+                                tag_accum_array(i,j,k,t) += kessler_rain_accumulation_increment(fzt_array(i,j,k,t) * dtn);
+                            }
+                        }
                     }
                 });
 
@@ -284,6 +351,21 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 
                     qp_array(i,j,k) +=  dq_sed;
                     qp_array(i,j,k)  = std::max(Real(0), qp_array(i,j,k));
+
+                    // The tags take the same fluxes, cut off where the rain's are
+                    if (has_tags && dq_sed != Real(0)) {
+                        const bool hi_on = (f_hi != Real(0));
+                        const bool lo_on = (f_lo != Real(0));
+                        for (int t = 0; t < n_tags; ++t) {
+                            tag_array(i,j,k,t*n_sp+sp_r) += kessler_sedimentation_tendency(
+                                hi_on ? fzt_array(i,j,k+1,t) : Real(0),
+                                lo_on ? fzt_array(i,j,k  ,t) : Real(0),
+                                rho_array(i,j,k), dJinv, coef);
+                        }
+                    }
+                    if (has_tags) {
+                        moisture_tag_limit_cell(tag_array, i, j, k, n_tags, n_sp, sp_r, qp_array(i,j,k));
+                    }
                 });
             }
         }
@@ -301,6 +383,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
             auto tabs_array  = mic_fab_vars[MicVar_Kess::tabs]->array(mfi);
             auto theta_array = mic_fab_vars[MicVar_Kess::theta]->array(mfi);
             auto pres_array  = mic_fab_vars[MicVar_Kess::pres]->array(mfi);
+            auto tag_array   = (has_tags) ? m_tag_q->array(mfi) : Array4<Real>{};
 
             auto tbx = mfi.tilebox();
 
@@ -309,6 +392,8 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
             ParallelFor(tbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 qc_array(i,j,k) = std::max(Real(0), qc_array(i,j,k));
+                const Real qv_old = qv_array(i,j,k);
+                const Real qc_old = qc_array(i,j,k);
 
                 Real qsat, dtqsat;
 
@@ -333,6 +418,19 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
                 qc_array(i,j,k) = std::max(Real(0), qc_array(i,j,k));
 
                 qt_array(i,j,k) = qv_array(i,j,k) + qc_array(i,j,k);
+
+                if (has_tags) {
+                    for (int t = 0; t < n_tags; ++t) {
+                        Real& tv = tag_array(i,j,k,t*n_sp+sp_v);
+                        Real& tc = tag_array(i,j,k,t*n_sp+sp_c);
+                        const Real dvc = saturation_adjustment.dq_vapor_to_cloud * moisture_tag_share(tv, qv_old);
+                        const Real dcv = saturation_adjustment.dq_cloud_to_vapor * moisture_tag_share(tc, qc_old);
+                        tv += -dvc + dcv;
+                        tc +=  dvc - dcv;
+                    }
+                    moisture_tag_limit_cell(tag_array, i, j, k, n_tags, n_sp, sp_v, qv_array(i,j,k));
+                    moisture_tag_limit_cell(tag_array, i, j, k, n_tags, n_sp, sp_c, qc_array(i,j,k));
+                }
             });
         }
     }

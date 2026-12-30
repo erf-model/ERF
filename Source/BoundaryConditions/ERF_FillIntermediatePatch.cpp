@@ -5,8 +5,10 @@
 #include <ERF_TimeInterpolatedData.H>
 #include <ERF_FillPatcher.H>
 #include <ERF_Utils.H>
+#include "ERF_MoistureTagInterp.H"
 
 #include <algorithm>
+#include <limits>
 
 using namespace amrex;
 
@@ -442,11 +444,28 @@ ERF::FillCoarseFineGhostsForImplicit (int lev, double time_d,
             const int ncomp = i1 - i0;
 
             MultiFab::Copy(tmp, cons, scomp, scomp, ncomp, ngf);
-            FillPatchTwoLevels(tmp, ngf, IntVect(0,0,0),
-                               time_rel, cmf, ctime, fmf, ftime,
-                               scomp, scomp, ncomp, geom[lev-1], geom[lev],
-                               refRatio(lev-1), &cell_cons_interp, domain_bcs_type,
-                               cons_bc_comp(scomp));
+            // The moisture tags are filled in ratio form from their water species
+            MoistureTagInterp tag_interp(solverChoice.moisture_tag_layout, scomp, ncomp, refRatio(lev-1));
+            if (tag_interp.active()) {
+                const Box everywhere(IntVect(std::numeric_limits<int>::lowest()/2),
+                                     IntVect(std::numeric_limits<int>::max()/2));
+                auto pre_interp  = [&] (MultiFab& crse_patch, int, int) { tag_interp.save(crse_patch); };
+                auto post_interp = [&] (MultiFab& fine_patch, int, int) {
+                    tag_interp.apply(fine_patch, IntVect(0), everywhere);
+                };
+                PhysBCFunctUseCoarseGhost erfbc(*cmf[0], ngf, IntVect(0,0,0), refRatio(lev-1),
+                                                &cell_cons_interp);
+                FillPatchTwoLevels(tmp, ngf, time_rel, cmf, ctime, fmf, ftime,
+                                   scomp, scomp, ncomp, geom[lev-1], geom[lev],
+                                   erfbc, 0, erfbc, 0, refRatio(lev-1), &cell_cons_interp,
+                                   domain_bcs_type, cons_bc_comp(scomp), pre_interp, post_interp);
+            } else {
+                FillPatchTwoLevels(tmp, ngf, IntVect(0,0,0),
+                                   time_rel, cmf, ctime, fmf, ftime,
+                                   scomp, scomp, ncomp, geom[lev-1], geom[lev],
+                                   refRatio(lev-1), &cell_cons_interp, domain_bcs_type,
+                                   cons_bc_comp(scomp));
+            }
             copy_cf_ghosts(cons, tmp, mask, scomp, ncomp, ngf);
 
             i0 = i1;

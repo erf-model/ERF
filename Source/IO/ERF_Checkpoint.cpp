@@ -188,6 +188,10 @@ ERF::WriteCheckpointFile () const
            layout << "nscalars " << NSCALARS << "\n";
        }
 
+       // The moisture tags follow the moisture model's components: record which tag sets
+       // they are, so that a restart with other tags stops instead of reading them shifted
+       if (moisture_tags) { moisture_tags->write_checkpoint_layout(checkpointname); }
+
        // x-velocity on faces
        HeaderFile << 1 << "\n";
 
@@ -1980,6 +1984,9 @@ ERF::ReadCheckpointFile ()
              + " (ERF_USE_FIRE adds the smoke scalar, ERF_ENABLE_DUST adds ERF_NUM_DUST_SCALARS dust scalars);"
              " restart with a build configured like the one that wrote it").c_str());
     }
+
+    // The moisture tag sets of the writer (MoistureTagLayout, absent without tags) must be ours
+    MoistureTags::check_checkpoint_layout(restart_chkfile, moisture_tags.get());
 
     // NOTE: QKE was removed so this is for backward compatibility
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE((chk_ncomp_cons==ncomp_cons) || ((chk_ncomp_cons-1)==ncomp_cons),

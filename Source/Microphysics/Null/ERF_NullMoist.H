@@ -66,6 +66,11 @@ public:
     int
     Qmoist_Size () { return NullMoist::m_qmoist_size; }
 
+    //! The Qmoist variable of tag set a_tag's surface accumulation a_kind (MoistureTagAccum), or -1
+    virtual
+    int
+    Moisture_Tag_Accum_Index (int /*a_kind*/, int /*a_tag*/) const { return -1; }
+
     virtual
     int
     Qstate_Moist_Size () { return NullMoist::m_qstate_moist_size; }
