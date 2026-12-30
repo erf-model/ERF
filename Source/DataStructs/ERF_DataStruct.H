@@ -1389,6 +1389,29 @@ struct SolverChoice {
     }
 
     /**
+     * @brief Whether two-way coupling exchanges (rho KE) between levels @p crse_lev and crse_lev+1.
+     *
+     * (rho KE) is a prognostic variable of a level only if that level's closure carries it (use_tke, per
+     * level); otherwise it stays as it was initialized.  The finer level is averaged down onto the
+     * coarser one only if both carry it.
+     */
+    bool couples_ke (int crse_lev) const
+    {
+        return turbChoice[crse_lev].use_tke && turbChoice[crse_lev+1].use_tke;
+    }
+
+    /**
+     * @brief Whether the (rho KE) fluxes of levels @p crse_lev and crse_lev+1 go to the flux register between them.
+     *
+     * The reflux replaces the coarser level's flux by the finer one's, so both must be fluxes of the
+     * same processes: both levels carry (rho KE), and both or neither advect it (advect_tke).
+     */
+    bool refluxes_ke (int crse_lev) const
+    {
+        return couples_ke(crse_lev) && (turbChoice[crse_lev].advect_tke == turbChoice[crse_lev+1].advect_tke);
+    }
+
+    /**
      * @brief Query whether vertical TKE/KE diffusion is solved implicitly on level @p lev.
      */
     bool do_implicit_ke_diffusion (int lev) const

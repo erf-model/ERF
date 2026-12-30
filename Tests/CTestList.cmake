@@ -2282,6 +2282,18 @@ add_test_field_bounds(AtRestTerrain2LevPartialDepth "plt00200" z_velocity -1.0e-
 # stay inside the level's own boxes in z; it ran over the domain's whole height, past the top of the
 # boxes, and wrote outside the base state's memory.
 add_test_field_bounds(AtRestFlat3LevPartialDepth "plt00050" z_velocity -1.0e-10 1.0e-10)
+# Two-way coupling with a prognostic (rho KE) on the finer level only (Deardorff over Smagorinsky2D):
+# the reflux must not add to (rho KE) of the coarse level, whose closure never advects or dissipates
+# it.  With that reflux the coarse cells downwind of the refined level collected KE that its ghost
+# cells took back in, and the maximum, 0.1 at the start, passed 0.99 by step 200.
+add_test_field_bounds(TwoWay_KE_OneLevelClosure "plt00200" rhoKE -1.0e-12 0.2)
+# The reverse, Smagorinsky2D over Deardorff: the finer level's (rho KE), which nothing evolves, must not
+# be averaged down onto the coarse level, nor the coarse level's own flux be refluxed.  The uniform
+# KE of the coarse level must decay as it does alone, to 0.0693; it grew to 0.76.
+add_test_field_bounds(TwoWay_KE_CoarseClosure "plt00200" rhoKE -1.0e-12 0.0694 MAX_LO 0.0692)
+# Both levels carry (rho KE), but only the finer one advects it (erf.advect_tke): no reflux either.
+# With it the run stopped with a floating-point exception before step 50.
+add_test_field_bounds(TwoWay_KE_AdvectOneLevel "plt00200" rhoKE -1.0e-12 2.0)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it
@@ -8328,9 +8340,38 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
         LABELS "regression;noahmp")
       unset(TEST_NAME)
+
+      # The same deck on one rank, which then owns all four ground blocks of each level, on 1
+      # and on 4 host threads (erf.noahmp_host_threads): identical plotfiles.
+      set(TEST_NAME NoahMP_HostThreads)
+      set(CURRENT_TEST_BINARY_DIR "${CMAKE_BINARY_DIR}/Tests/test_files/${TEST_NAME}")
+      file(MAKE_DIRECTORY "${CURRENT_TEST_BINARY_DIR}")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=1"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_NoahMPLevels/TwoStream_NoahMPLevels.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_NOAHMP_LEVELS_CHECKER}"
+        "-DONLY_HOST_THREADS=ON"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunTwoStreamNoahMPLevels.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS 4
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;noahmp")
+      unset(TEST_NAME)
     endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, WRFInput_SEBTypeMaps, WRF_SiblingNests_NoahMP, and WRF_MultilevelNesting_EdgeCases: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, WRFInput_SEBTypeMaps, WRF_SiblingNests_NoahMP, NoahMP_HostThreads, and WRF_MultilevelNesting_EdgeCases: Python netCDF4 and numpy are required")
   endif()
 endif()
 

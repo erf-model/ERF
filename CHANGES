@@ -25,6 +25,25 @@
        _WSM6_Columns, _WSM6_TwoLevel, _WSM6_TwoLevelGround, _WSM6_Restart, _SAM_Abort and
        MoistureTagsSurface_Partition, _Boxes, _Water, _Land, _Dew, _Implicit, _TwoLevel,
        _Restart, _NoSurfaceLayer_Abort
+    -- Morrison, WSM6 and WDM6 microphysics on GPUs: the process rates run only in the cells
+       that have condensate or can form it, and sedimentation only in the columns with
+       something falling, starting near the highest level that holds any. Scratch that
+       nothing read is gone, and WSM6 uses its stored fall-speed constants instead of
+       integrating them in every column. On 4 A100 GPUs a 30-minute supercell takes 12%
+       (Morrison), 28% (WSM6) and 12% (WDM6) less time per step; widespread cloud gains
+       less. Answers do not change with Morrison; with WSM6 they change by roundoff, and
+       with WDM6 they can where the compiler fuses multiplies and adds. SAM and Kessler
+       only gain profiling regions (#5761)
+    -- Two-way coupling: (rho KE) is exchanged only between levels that both carry it. A level
+       whose closure has no prognostic KE (Smagorinsky2D beside a Deardorff level, for example)
+       never advects or dissipates what it is given. The reflux onto such a coarse level grew
+       without bound beside the finer level, came back through its ghost cells and could stop
+       the run; such a finer level was averaged down over the KE of the coarser one. The reflux
+       also needs both levels, or neither, to advect it (erf.advect_tke). Runs whose levels
+       all use the same closure and the same erf.advect_tke do not change.
+    -- New input erf.noahmp_host_threads (default 1): the Noah-MP blocks of an MPI rank run on
+       that many CPU threads at once, which helps a GPU run, where one rank owns all the
+       land and Noah-MP stays on the CPU. Results do not depend on it
     -- Bubble and MultiSpecies Bubble problems on anelastic levels: the warm bubble was
        lost. Both put it in the density perturbation, which a fixed-density level does not
        apply. The dry bubble now goes in rho theta there whatever prob.perturb_rho says.
@@ -34,6 +53,9 @@
        anelastic w is now within 6-13% (relative L2) of a converged compressible run over
        600 s and within 1-2% of pseudo-incompressible. Compressible and pseudo-
        incompressible levels do not change
+    -- FillIntermediatePatch on a refined level fills the ghost cells of the conserved state in
+       place. It used to fill a temporary with every component on the whole level and copy it
+       back, on every acoustic substep. Results do not change
     -- Force-restore ground with erf.radiation.seb_surface_layer_uses_moisture and a soil type:
        the surface mixing ratio is formed at the stability of the same step's flux, not the
        last step's, and with the flux kernel's own lower limit of the log-law bracket. The

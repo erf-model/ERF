@@ -98,11 +98,15 @@ ERF::AddImplicitVerticalFluxesToRegisters (int level, int nrk, Real slow_dt,
             while (m + len < l_ncomp && comps[m+len] == comps[m] + len) {
                 ++len;
             }
-            if (fr_as_crse) {
+            // (rho KE) only between levels that both evolve it alike, as in erf_slow_rhs_post; the
+            // passive scalar after it is never in comps, so it is a run of its own
+            const bool is_ke = (comps[m] == RhoKE_comp);
+            AMREX_ASSERT(!is_ke || len == 1);
+            if (fr_as_crse && (!is_ke || solverChoice.refluxes_ke(level))) {
                 fr_as_crse->CrseAdd(mfi, {{AMREX_D_DECL(&fx, &fy, &fz)}}, l_dx, l_dt,
                                     m, comps[m], len, RunOn::Device);
             }
-            if (fr_as_fine) {
+            if (fr_as_fine && (!is_ke || solverChoice.refluxes_ke(level-1))) {
                 fr_as_fine->FineAdd(mfi, {{AMREX_D_DECL(&fx, &fy, &fz)}}, l_dx, l_dt,
                                     m, comps[m], len, RunOn::Device);
             }

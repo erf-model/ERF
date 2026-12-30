@@ -675,9 +675,26 @@ if(ERF_ENABLE_NOAHMP)
      message(VERBOSE "Noah-MP source: ${NOAHMP_HOME}")
      message(VERBOSE "Noah-MP binary: ${NOAHMP_BIN}")
      add_subdirectory(${NOAHMP_HOME} ${NOAHMP_BIN})
+     find_package(Threads REQUIRED)
 
      if(ERF_PRECISION STREQUAL "DOUBLE")
         target_compile_definitions(noahmp PUBLIC DOUBLE_PREC)
+     endif()
+
+     # Blocks may run on several host threads (erf.noahmp_host_threads), so no local
+     # array may live in static memory, where some compilers put the large ones.
+     set(_noahmp_frecursive "")
+     if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+        set(_noahmp_frecursive -frecursive)
+     elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "NVHPC")
+        set(_noahmp_frecursive -Mrecursive)
+     elseif(CMAKE_Fortran_COMPILER_ID MATCHES "^Intel")
+        set(_noahmp_frecursive $<IF:$<PLATFORM_ID:Windows>,/recursive,-recursive>)
+     endif()
+     # ERF refuses more than one thread unless the library was built with such a flag
+     if(_noahmp_frecursive)
+        target_compile_options(noahmp PRIVATE $<$<COMPILE_LANGUAGE:Fortran>:${_noahmp_frecursive}>)
+        target_compile_definitions(noahmp PUBLIC ERF_NOAHMP_RECURSIVE)
      endif()
   else()
      message(FATAL_ERROR "Noah-MP requires NetCDF be enabled")
