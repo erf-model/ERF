@@ -278,6 +278,48 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
     pp.query("radiation.seb_snow_refresh_swe_kg_m2", seb_snow_refresh_swe_kg_m2);
     pp.query("radiation.seb_snow_thermal_swe_kg_m2", seb_snow_thermal_swe_kg_m2);
     pp.query("radiation.seb_snow_canopy_masking", seb_snow_canopy_masking);
+    // The water on the leaves (ERF_ForceRestoreCanopyWater.H), after the inputs it
+    // depends on.
+    pp.query("radiation.seb_canopy_interception", seb_canopy_interception);
+    pp.query("radiation.seb_canopy_water_capacity_kg_m2", seb_canopy_water_capacity_kg_m2);
+    pp.query("radiation.seb_canopy_water_initial_kg_m2", seb_canopy_water_initial_kg_m2);
+    for (const char* key : {"seb_canopy_water_capacity_kg_m2", "seb_canopy_water_initial_kg_m2"}) {
+        if (pp.contains((std::string("radiation.") + key).c_str()) && !seb_canopy_interception) {
+            amrex::Abort(std::string("erf.radiation.") + key + " is used only with "
+                         "erf.radiation.seb_canopy_interception = true");
+        }
+    }
+    if (seb_canopy_interception) {
+        if (seb_vegetation_type == 0) {
+            amrex::Abort("erf.radiation.seb_canopy_interception = true needs "
+                         "erf.radiation.seb_vegetation_type: without a canopy no leaves hold water");
+        }
+        if (seb_precipitation_source == SEBPrecipitationSource::None) {
+            amrex::Abort("erf.radiation.seb_canopy_interception = true needs "
+                         "erf.radiation.seb_precipitation_source = microphysics: the water "
+                         "that drips from the leaves needs a soil that takes water");
+        }
+        if (seb_snow_enable) {
+            amrex::Abort("erf.radiation.seb_canopy_interception = true cannot be used with "
+                         "erf.radiation.seb_snow_enable = true: the reservoir holds liquid "
+                         "water only, and the snow layer's sublimation does not know of it");
+        }
+        if (seb_soil_under_canopy) {
+            amrex::Abort("erf.radiation.seb_canopy_interception = true cannot be used with "
+                         "erf.radiation.seb_soil_under_canopy = true: the canopy air has no "
+                         "leaf boundary-layer resistance for the wet leaves");
+        }
+        if (!(std::isfinite(seb_canopy_water_capacity_kg_m2) &&
+              seb_canopy_water_capacity_kg_m2 > 0.0 && seb_canopy_water_capacity_kg_m2 <= 2.0)) {
+            amrex::Abort("erf.radiation.seb_canopy_water_capacity_kg_m2 must be in (0, 2]; got " +
+                         std::to_string(seb_canopy_water_capacity_kg_m2));
+        }
+        if (!(std::isfinite(seb_canopy_water_initial_kg_m2) &&
+              seb_canopy_water_initial_kg_m2 >= 0.0)) {
+            amrex::Abort("erf.radiation.seb_canopy_water_initial_kg_m2 must be >= 0; got " +
+                         std::to_string(seb_canopy_water_initial_kg_m2));
+        }
+    }
     pp.query("radiation.seb_soil_freezing_enable", seb_soil_freezing_enable);
     // Checked here, before the hydrology's checks, so that the message names the two
     // inputs that were set. The soil ice caps the ice and forms its rates with the one

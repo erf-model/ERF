@@ -13,6 +13,7 @@
 #include <ERF_RadStruct.H>
 #include <ERF_SEBLandMask.H>
 #include <ERF_ForceRestoreSnowState.H>  // ForceRestoreSnow::SoilWater
+#include <ERF_ForceRestoreCanopyWaterState.H>  // ForceRestoreCanopyWater::SoilWater
 #include <ERF_ReadCheckpointMF.H>
 
 using namespace amrex;
@@ -61,7 +62,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
                              const iMultiFab* land_mask,
                              const MultiFab* soil_ice,
                              const MultiFab* c1,
-                             const MultiFab* ground_share)
+                             const MultiFab* ground_share,
+                             const MultiFab* canopy_water)
 {
     StepSums sums;
     if (!defined(lev)) { return sums; }
@@ -93,6 +95,14 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
                                     ground_share->boxArray() == q_s.boxArray() &&
                                     ground_share->DistributionMap() == q_s.DistributionMap()),
         "ForceRestoreHydrology::step: the ground share needs the C1 terms and the layout of q_s");
+
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        canopy_water == nullptr ||
+        (prm.rain && canopy_water->nComp() == ForceRestoreCanopyWater::NumSoilWater &&
+         canopy_water->boxArray() == q_s.boxArray() &&
+         canopy_water->DistributionMap() == q_s.DistributionMap()),
+        "ForceRestoreHydrology::step: the water from the leaves (canopy_water) needs "
+        "erf.radiation.seb_precipitation_source and the layout of q_s");
 
     // The rain of the step: the rate times its scale (ERF_ForceRestorePrecipRate.H).
     const bool has_rain = prm.rain && rain.rate != nullptr;
@@ -126,6 +136,8 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
         Array4<const Real> ice = has_ice ? soil_ice->const_array(mfi) : Array4<const Real>{};
         const bool has_c1 = c1 != nullptr;
         Array4<const Real> c1_arr = has_c1 ? c1->const_array(mfi) : Array4<const Real>{};
+        const bool has_canopy = canopy_water != nullptr;
+        Array4<const Real> cw = has_canopy ? canopy_water->const_array(mfi) : Array4<const Real>{};
         const bool has_share = has_snow && ground_share != nullptr;
         Array4<const Real> sh = has_share ? ground_share->const_array(mfi) : Array4<const Real>{};
         // A water column is not soil: no rain, runoff or drainage is booked on it.
@@ -147,6 +159,12 @@ ForceRestoreHydrology::step (int lev, const MultiFab& t_s, MultiFab& q_s,
             // The snow layer's water (melt, and the sublimation the balance took from the
             // soil) enters as rain does; the Rain total keeps the rain alone.
             const Real p_rain = p;
+            // Under leaves that hold water the soil receives their throughfall in place
+            // of the rain, and does not lose the vapor they gave (NP89 Eq. 23).
+            if (has_canopy) {
+                p = cw(i, j, k, ForceRestoreCanopyWater::Throughfall) / dt;
+                e -= cw(i, j, k, ForceRestoreCanopyWater::FromLeaves) / dt;
+            }
             if (has_snow) { p += sw(i, j, k, ForceRestoreSnow::SoilWaterTotal) / dt; }
             // The ice of each layer takes pore space from the water (B00 Eqs. 16-17).
             const Real w_sf = has_ice ? ice(i, j, k, 0) : Real(0.0);

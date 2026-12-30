@@ -606,12 +606,13 @@ function(add_test_two_stream_noahmp_levels TEST_NAME)
 endfunction(add_test_two_stream_noahmp_levels)
 
 # The two-stream balance's skin and soil moisture both coupled to the surface layer, on the
-# deck of TwoStream_SEBSurfaceLayerFluxes in eleven legs: the linear soil-water factor at the
+# deck of TwoStream_SEBSurfaceLayerFluxes in twelve legs: the linear soil-water factor at the
 # wilting point, at field capacity and in between; that soil as a Noah-MP soil type, bare
 # (the soil resistance and pore humidity), with grassland at fraction 0 (which must match
 # bare) and bare at the wilting point (which must not evaporate); under
 # grassland (canopy and soil resistances), with Jarvis and Ball-Berry stomata, each with and
-# without soil under the canopy; and a one-step leg without erf.most.z0, whose
+# without soil under the canopy; moist ground cooler than hot dry air in a light wind, whose
+# latent heat must not alternate; and a one-step leg without erf.most.z0, whose
 # job_info must record the tables' roughness
 # (Tests/RunTwoStreamSEBMoisture.cmake, Tests/check_two_stream_seb_moisture.py).
 function(add_test_two_stream_seb_moisture TEST_NAME)
@@ -639,7 +640,7 @@ function(add_test_two_stream_seb_moisture TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/light_wind/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_moisture)
 
 # The force-restore hydrology on the deck of TwoStream_SEBSurfaceLayerFluxes in five legs: the
@@ -963,6 +964,46 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         LABELS "regression;radiation"
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log;${CURRENT_TEST_BINARY_DIR}/ageing/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/ageing_veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/fcompare.log")
 endfunction(add_test_two_stream_seb_snow)
+
+# The water on the leaves of the force-restore surface (erf.radiation.seb_canopy_interception,
+# ERF_ForceRestoreCanopyWater.H; Noilhan and Planton 1989, Sec. 5) on the
+# TwoStream_SEBCanopyWater deck: with dry leaves and no rain the answers are those without
+# the reservoir (fcompare), also with C1 from the soil and without a canopy; a restart across
+# the input prints its NOTE once; wet leaves dry and the soil loses only the rest of E; full leaves
+# give all of E; dew is held on the leaves and not by the soil; Kessler rain fills the leaves
+# by the vegetated fraction, they drip, and the budgets of the leaves and of the column close
+# each step, also with Ball-Berry stomata, with C1 from the soil, across a restart (fcompare)
+# and on two levels (Tests/RunTwoStreamSEBCanopyWater.cmake,
+# Tests/test_files/TwoStream_SEBCanopyWater/check_two_stream_seb_canopy_water.py).
+function(add_test_two_stream_seb_canopy_water TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBCanopyWater")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBCanopyWater.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_SEB_CANOPY_WATER_CHECKER}"
+        "-DSTEPS=10"
+        "-DRAIN_STEPS=60"
+        "-DDT=1.0"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBCanopyWater.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1800
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle/simulation.log;${CURRENT_TEST_BINARY_DIR}/evap/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/dew/simulation.log;${CURRENT_TEST_BINARY_DIR}/dew_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle/fcompare.log;${CURRENT_TEST_BINARY_DIR}/evap_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/off_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/off_bare_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_bare_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_c1/fcompare.log;${CURRENT_TEST_BINARY_DIR}/idle_bare_c1/fcompare.log;${CURRENT_TEST_BINARY_DIR}/restart_new/restart.log;${CURRENT_TEST_BINARY_DIR}/restart_drop/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_canopy_water)
 
 # The force-restore soil ice of the two-stream surface energy balance, on the
 # TwoStream_SEBSoilIce deck: cold soil without and with the soil ice, where the surface and
@@ -4783,6 +4824,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
+    # The water on the leaves: interception of rain, dew, evaporation from wet leaves and
+    # drip, across a restart and on two levels.
+    add_test_two_stream_seb_canopy_water(TwoStream_SEBCanopyWater)
     # The force-restore soil ice on its own deck: freezing, the depth limit, melting, no ice,
     # under snow, under a canopy and with drainage, across a restart and on two levels.
     add_test_two_stream_seb_soil_ice(TwoStream_SEBSoilIce)
@@ -5019,6 +5063,54 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
                  "erf.radiation.seb_stem_area_index, or a valid start_datetime"
                  "${_fixed_lai} erf.radiation.seb_soil_under_canopy=true \"start_datetime=2026-13-01 00:00:00\"")
+
+  # Each start-up check of erf.radiation.seb_canopy_interception stops the run with its own
+  # message.
+  set(_canopy_deck ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBCanopyWater)
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityUnused
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 is used only with"
+                 "erf.radiation.seb_canopy_interception=false erf.radiation.seb_canopy_water_capacity_kg_m2=0.2")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialUnused
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 is used only with"
+                 "erf.radiation.seb_canopy_interception=false erf.radiation.seb_canopy_water_initial_kg_m2=0.1")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortNeedsVegetation
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_interception = true needs erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_vegetation_type=0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortNeedsPrecipitation
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_interception = true needs erf.radiation.seb_precipitation_source"
+                 "erf.radiation.seb_precipitation_source=none erf.radiation.seb_deep_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortWithSnow
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "cannot be used with erf.radiation.seb_snow_enable"
+                 "erf.radiation.seb_snow_enable=true")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortWithSoilUnderCanopy
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "cannot be used with erf.radiation.seb_soil_under_canopy"
+                 "erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityZero
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=0.0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityLarge
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=2.5")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityJustAbove
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=2.0001")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialNotFinite
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 must be >= 0; got"
+                 "erf.radiation.seb_canopy_water_initial_kg_m2=inf")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialNegative
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 must be >= 0"
+                 "erf.radiation.seb_canopy_water_initial_kg_m2=-0.1")
 
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.
@@ -5425,7 +5517,7 @@ add_test_plotfile_header(Plotfile3D_TwoStreamHeatingSelection "" "erf_exec" "plt
 # The two-stream radiation tests stay registered but do not run: DISABLED keeps
 # them listed by ctest (reported as "Not Run (Disabled)") without executing them.
 # Remove this block to re-enable them. TwoStream_SEBSoilMoisture is not on the list:
-# its eleven legs of 10 steps on a 4 x 4 x 16 grid take about a minute in Debug.
+# its twelve legs of 1 to 20 steps on a 4 x 4 x 16 grid take about a minute in Debug.
 foreach(_two_stream_test IN ITEMS
     TwoStream_ColumnHeating
     TwoStream_ColumnHeating_Terrain

@@ -15,6 +15,8 @@
 #   veg_bb         veg with Ball-Berry stomata (seb_stomatal_resistance = ball_berry);
 #   veg_under      veg with soil under the canopy (seb_soil_under_canopy, stem area index 1.1);
 #   veg_bb_under   veg_bb with the same;
+#   light_wind     moist savanna 5 K cooler than hot dry air in a wind of 2 m/s, for 20 steps:
+#                  the latent heat must not alternate from step to step;
 #   tables         veg for one step from a copy of the deck without erf.most.z0, so that the
 #                  surface layer takes its land roughness from Noah-MP's tables and job_info
 #                  must record that value.
@@ -97,6 +99,22 @@ run_leg(veg_bb_under 0.25 ${soil} erf.radiation.seb_vegetation_type=10
         erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.1
         "erf.plot2d_vars_1=seb_t_sfc seb_q_sfc seb_lh latent_heat_flux q_surf seb_canopy_resistance seb_ground_evaporation_share")
 
+# Its own sounding: potential temperature 310.8 K, 6.3 g/kg and 2 m/s over a skin of 306.2 K.
+file(WRITE "${WORKING_DIRECTORY}/light_wind_sounding"
+"1000.0 306.2 6.3
+  10.0 310.8 6.3 2.0 0.0
+ 600.0 310.8 6.3 2.0 0.0
+ 700.0 313.0 5.0 2.0 0.0
+2000.0 317.0 4.0 2.0 0.0
+")
+run_leg(light_wind 0.381 max_step=20
+        "erf.input_sounding_file=${WORKING_DIRECTORY}/light_wind_sounding"
+        erf.most.z0=0.306 erf.most.pot_surf_temp=306.2 erf.most.surf_moist=0.0063
+        erf.theta_ref=310.8 erf.rad_t_sfc=306.2 erf.radiation.seb_t_deep_default=307.0
+        erf.fixed_solar_zenith_angle=0.65 erf.radiation.seb_soil_type=11
+        erf.radiation.seb_vegetation_type=9 erf.radiation.seb_vegetation_fraction=0.61
+        erf.radiation.seb_leaf_area_index=0.9)
+
 # Soil under the canopy is meant for Ball-Berry stomata: with Jarvis a NOTE says so.
 foreach(leg veg veg_bb veg_under veg_bb_under)
     file(READ "${WORKING_DIRECTORY}/${leg}/simulation.log" _log)
@@ -127,6 +145,7 @@ execute_process(
             --veg-bb-under-dir "${WORKING_DIRECTORY}/veg_bb_under"
             --bare-dir "${WORKING_DIRECTORY}/bare" --bare-f0-dir "${WORKING_DIRECTORY}/bare_f0"
             --bare-dry-dir "${WORKING_DIRECTORY}/bare_dry"
+            --light-wind-dir "${WORKING_DIRECTORY}/light_wind" --light-wind-steps 20
             --tables-dir "${WORKING_DIRECTORY}/tables" --tables-z0 0.0964 --given-z0 0.1
             --mid-q 0.25 --wilt 0.120 --fc 0.387
             --steps ${STEPS} --dt ${DT}
