@@ -18,6 +18,10 @@ ERF::initialize_dust_model ()
 {
     m_dust_model = make_dust_model_from_inputs();
     if (!m_dust_model) { return; }
+    if (!solverChoice.advance_atmosphere) {
+        amrex::Abort("erf.advance_atmosphere = false cannot be combined with erf.dust.enable = true: the dust is"
+                     " carried by the atmosphere's scalar transport, which does not run");
+    }
 
 #ifdef ERF_USE_FIRE
     std::optional<DustFire> fire;

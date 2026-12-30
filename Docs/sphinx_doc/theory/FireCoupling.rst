@@ -291,6 +291,23 @@ heat returns to the atmosphere:
 
 The fire runs once per step of its level in all three modes.
 
+Holding the atmosphere
+~~~~~~~~~~~~~~~~~~~~~~
+
+An engine that takes its wind from elsewhere (a prescribed wind, or a wind
+field read from a file) does not need the atmosphere to change.
+:cpp:`erf.advance_atmosphere = false` then skips the whole step of the
+atmosphere (dynamical core, microphysics, radiation, turbulence and surface
+schemes): the state of the
+atmosphere stays as it was initialized or read from a checkpoint, and each
+step advances the time and the fire only. The coupler still hands the engine
+the held wind, air temperature and humidity. It needs
+:cpp:`erf.fire.coupling_type = "passive"`, :cpp:`erf.fire.smoke_enable = false`,
+:cpp:`erf.fixed_dt`, a single level and an engine that does not ask for the
+rain of the atmosphere; :cpp:`erf.fixed_dt` is the fire's step
+and is not compared with the CFL limit of the flow, so it must suit the
+engine's own limit on the step (see :ref:`sec:Inputs`).
+
 Injection into the atmosphere
 -----------------------------
 

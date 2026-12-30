@@ -278,6 +278,7 @@ RadChoice::read_seb_params (amrex::ParmParse& pp)
     pp.query("radiation.seb_snow_refresh_swe_kg_m2", seb_snow_refresh_swe_kg_m2);
     pp.query("radiation.seb_snow_thermal_swe_kg_m2", seb_snow_thermal_swe_kg_m2);
     pp.query("radiation.seb_snow_canopy_masking", seb_snow_canopy_masking);
+    pp.query("radiation.seb_snow_direct_sublimation", seb_snow_direct_sublimation);
     // The water on the leaves (ERF_ForceRestoreCanopyWater.H), after the inputs it
     // depends on.
     pp.query("radiation.seb_canopy_interception", seb_canopy_interception);

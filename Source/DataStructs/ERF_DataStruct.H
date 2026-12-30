@@ -881,6 +881,10 @@ struct SolverChoice {
     // do some extra CFL diagnostics for compressible with substepping
     bool substepping_diag = false;
 
+    // erf.advance_atmosphere: false keeps the state of the atmosphere as it is at the start of
+    // the run; each step advances the time and the fire coupling only (ERF::Advance)
+    bool advance_atmosphere = true;
+
     // time off-centering coefficient, > 0 for forward weighting (i.e., bias
     // towards the future time step)
     amrex::Real beta_s = amrex::Real(0.1);
@@ -1705,6 +1709,8 @@ struct SolverChoice {
  * @brief Per-level land/water selector.
  * @var SolverChoice::substepping_diag
  * @brief Whether to emit extra CFL diagnostics for compressible substepping.
+ * @var SolverChoice::advance_atmosphere
+ * @brief Whether a step advances the atmosphere (erf.advance_atmosphere); false holds its state.
  * @var SolverChoice::beta_s
  * @brief Time off-centering coefficient for forward weighting.
  * @var SolverChoice::beta_s_input

@@ -329,6 +329,83 @@ TEST(SEBSoilMoisture, AerodynamicResistanceIsTheSurfaceLayersLimitedCmPsih)
     EXPECT_NEAR(rough.r_a, Real(0.5) / (KAPPA * rough.u_star), rtol * rough.r_a);
 }
 
+// Motivation: where the search for z/L ends away from a root, the surface layer takes a
+// mixture of the two solutions beside it (surface_at), or keeps the kernel's own surface
+// mixing ratio. On a column with snow (erf.radiation.seb_snow_direct_sublimation) the snow's
+// share must then be formed again from the mixing ratio actually handed back: the share times
+// that flux plus the remainder is the snow's flux at the resistance of that z/L.
+TEST(SEBSoilMoisture, SnowShareOfAMixedSolutionGivesTheSnowsFluxBack)
+{
+    using namespace erf_skin_moisture;
+    using namespace erf_surface_moisture;
+    const similarity_funs sfuns{};
+    Sources src{};
+    src.q_sat = Real(0.004);
+    src.q_air = Real(0.002);
+    src.q_surf_before = src.q_air;
+    src.f_veg = Real(0.3);
+    src.r_soil = Real(100.0);
+    src.rh_ground = Real(0.8);
+    src.r_c_without_vpd = Real(200.0);
+    src.snow_fraction = Real(0.6);
+    src.set_canopy_resistance();
+    Air air{};
+    air.z_ref = Real(10.0);
+    air.z0 = Real(0.1);
+    air.wind = Real(5.0);
+    air.theta = Real(280.0);
+    air.q_air = src.q_air;
+    air.theta_v = air.theta * (Real(1.0) + epsv * air.q_air);
+    air.theta_surf = Real(277.0);   // stable
+    air.pblh = Real(1000.0);
+    const Real c = std::log(air.z_ref / air.z0);
+    const Residual resid{sfuns, src, air, c, air.wind};
+
+    // The root of the kernel's equation, by bisection.
+    Real lo = Real(0.0), hi = Real(5.0);
+    ASSERT_NE(resid(lo) > Real(0.0), resid(hi) > Real(0.0));
+    for (int n = 0; n < 60; ++n) {
+        const Real mid = Real(0.5) * (lo + hi);
+        ((resid(mid) > Real(0.0)) == (resid(lo) > Real(0.0)) ? lo : hi) = mid;
+    }
+    const Real root = Real(0.5) * (lo + hi);
+    ASSERT_GT(root, Real(0.01));
+    ASSERT_LT(root, Real(4.0));
+
+    const auto expect_snow_flux = [&] (const erf_canopy_air::Surface& s, const Real zeta,
+                                       const char* what) {
+        const Real r_a = transfer_at(sfuns, c, air.wind, zeta).r_a;
+        const Real snow = snow_flux(r_a, src.snow_fraction, src.q_sat, src.q_air);
+        const Real e_all = (s.q_surf - src.q_air) / r_a;
+        ASSERT_GT(snow, Real(1.0e-7)) << what;
+        EXPECT_NEAR(s.snow_share * e_all + s.snow_remainder, snow, Real(1.0e-5) * snow) << what;
+    };
+
+    // At the root, as the search leaves it.
+    Point p = resid.at(root);
+    ASSERT_LT(std::abs(p.resid), Real(1.0e-3));
+    expect_snow_flux(surface_at(resid, p, zeta_tolerance(root)), root, "at the root");
+
+    // The same point reported as a jump: the two solutions beside it straddle the root, so
+    // the mixture is taken, with the mixing ratio the kernel keeps this z/L with.
+    p.resid = Real(1.0);
+    const erf_canopy_air::Surface mixed = surface_at(resid, p, zeta_tolerance(root));
+    // (to the two solutions' distance in single precision, where the root is known to 1e-4)
+    EXPECT_NEAR(mixed.q_surf, resid.q_surf_of_kernel(root), Real(1.0e-4) * mixed.q_surf);
+    expect_snow_flux(mixed, root, "the mixture");
+    EXPECT_GT(mixed.snow_share, Real(0.1));
+
+    // Away from the root no jump lies between the two: the kernel's own mixing ratio, held
+    // between the air's and the saturation value, differs from the sources', and the share is
+    // that of the flux it gives (the remainder carries the snow's flux where that flux is near 0).
+    const Real away = root + Real(0.5);
+    const Point q = resid.at(away);
+    ASSERT_GT(std::abs(q.resid), Real(1.0e-3) * std::max(Real(1.0), away));
+    const erf_canopy_air::Surface kept = surface_at(resid, q, zeta_tolerance(away));
+    ASSERT_GT(std::abs(kept.q_surf - q.surface.q_surf), Real(1.0e-6));
+    expect_snow_flux(kept, away, "no jump");
+}
+
 TEST(SEBSoilMoisture, DayOfYearCountsFromZeroAsNoahMP)
 {
     Real day = Real(-1.0);

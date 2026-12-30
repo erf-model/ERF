@@ -1964,6 +1964,17 @@ private:
     // advance a single level for a single time step
     void Advance (int lev, double time, double dt_lev, int iteration, int ncycle);
 
+    // erf.advance_atmosphere = false: the step of a level whose state is held
+    void AdvanceWithoutAtmosphere (int lev, double time, double dt_lev);
+
+    // erf.advance_atmosphere = false: abort on the options a held atmosphere cannot serve
+    void CheckAdvanceAtmosphere () const;
+
+#ifdef ERF_USE_FIRE
+    // advance the fire coupling within the step of level lev (ERF::Advance)
+    void AdvanceFireCoupler (int lev, double time, double dt_lev);
+#endif
+
     //! Initialize HSE
     void initHSE ();
     void initHSE (int lev);
@@ -1994,6 +2005,9 @@ private:
 
     // a wrapper for estTimeStep()
     void ComputeDt (int step = -1, double cur_time_d = 0.0);
+
+    // the level 0 time step limited by stop_time (ComputeDt)
+    [[nodiscard]] double ClampDtToStopTime (double dt_0, double cur_time_d) const;
 
     // get plotfile name
     [[nodiscard]] std::string PlotFileName (int lev) const;
