@@ -962,7 +962,7 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         // conventions only coincide when klo == 0; sr_arr(i,j,klo) and
         // fallc_arr(i,j,klo) were otherwise out of bounds on this FAB.
         Box box2d(IntVect(ilo,jlo,klo), IntVect(ihi,jhi,klo));
-        IArrayBox has_precip_fab(box2d,1, Arena_Used);
+        IArrayBox ktop_fab(box2d,3, Arena_Used);   // see ktop_arr
         IArrayBox mstep_fab(box2d,1, Arena_Used);
         IArrayBox numdt_fab(box2d,1, Arena_Used);
         FArrayBox sr_fab(box2d, 1, Arena_Used);  // Snow ratio for G9 output
@@ -1045,7 +1045,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
         auto const& work1_arr = work1_fab.array();
         auto const& workn_arr = workn_fab.array();
         auto const& work2_arr = work2_fab.array();  // Ventilation factor for diffusion
-        auto const& has_precip_arr = has_precip_fab.array();
+        // Highest level of each column that holds rain (0), snow or graupel (1) or cloud ice (2)
+        // when that starts to fall; below klo if there is none
+        auto const& ktop_arr = ktop_fab.array();
         auto const& mstep_arr = mstep_fab.array();
         auto const& numdt_arr = numdt_fab.array();
         auto const& sr_arr = sr_fab.array();  // Snow ratio for G9
@@ -1222,12 +1224,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 });
             }
             // ============================================================
-            // Step 1: Density factor (G1b / DENFAC)
-            // ============================================================
-
-
-
-            // ============================================================
             // Step 2: Saturation calculations (G1c / QSAT)
             // ============================================================
             {
@@ -1269,24 +1265,24 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
 
             // ============================================================
-            // Step 3: Zero process rates (G2 / RATES_ZERO)
-            // ============================================================
-
-
-
-            // ============================================================
             // Step 3b: CLOUD_SETUP (G3)
             // Exact port of the frozen Fortran block:
             //   - cloud droplet slope parameter rslopec{,2,3}
             //   - ice number concentration xni
             // ============================================================
-            const auto has_precip = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
-                return qr_arr(i,j,k) != Real(0.0) || nr_arr(i,j,k) != Real(0.0)
-                    || qs_arr(i,j,k) != Real(0.0) || qg_arr(i,j,k) != Real(0.0);
+            const auto has_rain = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qr_arr(i,j,k) != Real(0.0) || nr_arr(i,j,k) != Real(0.0);
             };
-            // Columns with rain, snow or graupel anywhere: the only ones that need fall speeds
+            const auto has_snow_graupel = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qs_arr(i,j,k) != Real(0.0) || qg_arr(i,j,k) != Real(0.0);
+            };
+            const auto has_precip = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return has_rain(i,j,k) || has_snow_graupel(i,j,k);
+            };
             ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                has_precip_arr(i,j,k) = 0;
+                ktop_arr(i,j,k,0) = klo - 1;
+                ktop_arr(i,j,k,1) = klo - 1;
+                ktop_arr(i,j,k,2) = klo - 1;
             });
             const int k2d = box2d.smallEnd(2);
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
@@ -1301,17 +1297,21 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     rslopec3_arr(i,j,k) = rslopec2_arr(i,j,k) * rslopec_arr(i,j,k);
                 }
                 xni_arr(i,j,k) = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
-                if (has_precip(i,j,k)) { Gpu::Atomic::Max(&has_precip_arr(i,j,k2d), 1); }
+                if (has_rain(i,j,k)) { Gpu::Atomic::Max(ktop_arr.ptr(i,j,k2d,0), k); }
+                if (has_snow_graupel(i,j,k)) { Gpu::Atomic::Max(ktop_arr.ptr(i,j,k2d,1), k); }
             });
+            // Columns with rain, snow or graupel anywhere: the only ones that need fall speeds
+            const auto column_has_precip = [=] AMREX_GPU_DEVICE (int i, int j, int) -> bool {
+                return ktop_arr(i,j,k2d,0) >= klo || ktop_arr(i,j,k2d,1) >= klo;
+            };
 
 
             // ============================================================
             // Step 3c: SLOPE1 (G4)
             // Exact first packed slope_wdm6 surface for rain/snow/graupel.
             // ============================================================
-            ParallelForActiveCells(box,
-            [=] AMREX_GPU_DEVICE (int i, int j, int) -> bool { return has_precip_arr(i,j,k2d) != 0; },
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                if (!column_has_precip(i,j,k)) { return; }
                 Real rain_rslope, rain_rslopeb, rain_rslope2, rain_rslope3, rain_vt, rain_vtn;
                 Real snow_rslope, snow_rslopeb, snow_rslope2, snow_rslope3, snow_vt, snow_n0sfac;
                 Real graup_rslope, graup_rslopeb, graup_rslope2, graup_rslope3, graup_vt;
@@ -1366,9 +1366,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 fall_arr(i,j,k,2) = Real(0.0);
                 fallc_arr(i,j,k) = Real(0.0);
             });
-            ParallelForActiveColumns(box2d,
-            [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return has_precip_arr(i,j,k2d) != 0; },
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            ActiveCells precip_columns;
+            precip_columns.find(box2d, column_has_precip);
+            precip_columns.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 int mstep_loc = 1;
                 int numdt_loc = 1;
                 for (int kk = khi; kk >= klo; --kk) {
@@ -1394,22 +1394,16 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // slope_rain refresh that immediately follows G5a in Fortran.
             // ============================================================
             BL_PROFILE_VAR("WDM6::rain_sedimentation", prof_rain_sed);
-            // A column with no rain is left as it is: its fall terms were zeroed above, nothing
-            // crosses its faces, and G6 below recomputes the slopes everywhere.
-            ParallelForActiveColumns(box2d,
-            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
-                for (int kk = klo; kk <= khi; ++kk) {
-                    if (qr_arr(i,j,kk) != Real(0.0) || nr_arr(i,j,kk) != Real(0.0)) { return true; }
-                }
-                return false;
-            },
-            [=] AMREX_GPU_DEVICE (int i, int j, int) {
+            // A column with no rain is left as it is: its fall terms were zeroed above and nothing
+            // crosses its faces. Do not use work1, workn or the slopes after this loop before they
+            // are set again: G6 below does so only in the cells with precipitation, and the ones
+            // elsewhere are stale or were never set.
+            precip_columns.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int) {
+                if (ktop_arr(i,j,k2d,0) < klo) { return; }
                 const int col_mstep = mstep_arr(i,j,klo);
 
                 // Start from an empty level if there is one above the rain
-                const int ktop = klo - 1 + sedimentation_num_levels(klo, khi, [&](int kk) {
-                    return qr_arr(i,j,kk) != Real(0.0) || nr_arr(i,j,kk) != Real(0.0);
-                });
+                const int ktop = klo - 1 + sedimentation_num_levels(klo, khi, ktop_arr(i,j,k2d,0));
 
                 // The face fluxes are what the cells above each face lose: add the
                 // top-down sums of rho*q*dz now, and subtract them after the substeps.
@@ -1493,17 +1487,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
 
             BL_PROFILE_VAR("WDM6::snow_graupel_sedimentation", prof_sg_sed);
             // As for rain, a column with no snow or graupel is left as it is
-            ParallelForActiveColumns(box2d,
-            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
-                for (int kk = klo; kk <= khi; ++kk) {
-                    if (qs_arr(i,j,kk) != Real(0.0) || qg_arr(i,j,kk) != Real(0.0)) { return true; }
-                }
-                return false;
-            },
-            [=] AMREX_GPU_DEVICE (int i, int j, int) {
-                const int km = sedimentation_num_levels(klo, khi, [&](int kk) {
-                    return qs_arr(i,j,kk) != Real(0.0) || qg_arr(i,j,kk) != Real(0.0);
-                });
+            precip_columns.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int) {
+                if (ktop_arr(i,j,k2d,1) < klo) { return; }
+                const int km = sedimentation_num_levels(klo, khi, ktop_arr(i,j,k2d,1));
 
                 sed_node_scratch_arr(i,j,klo,WDM6SedNodeScratch::zi) = Real(0.0);
                 Real zi = Real(0.0);
@@ -1711,9 +1697,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             // capture of `this` is needed on device.
             constexpr Real dicon_loc = dicon;
             constexpr Real dimax_loc = dimax;
-            ParallelForActiveCells(box,
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool { return qi_arr(i,j,k) > Real(0.0); },
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                if (qi_arr(i,j,k) == Real(0.0)) { return; }
+                Gpu::Atomic::Max(ktop_arr.ptr(i,j,k2d,2), k);
                 Real work1c = Real(0.0);
                 if (qi_arr(i,j,k) > Real(0.0)) {
                     const Real xni_safe = amrex::max(xni_arr(i,j,k), Real(1.0e-30));
@@ -1729,16 +1715,9 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
             BL_PROFILE_VAR("WDM6::ice_sedimentation", prof_ice_sed);
             // As for rain, a column with no cloud ice is left as it is
             ParallelForActiveColumns(box2d,
-            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
-                for (int kk = klo; kk <= khi; ++kk) {
-                    if (qi_arr(i,j,kk) != Real(0.0)) { return true; }
-                }
-                return false;
-            },
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return ktop_arr(i,j,k2d,2) >= klo; },
             [=] AMREX_GPU_DEVICE (int i, int j, int) {
-                const int km = sedimentation_num_levels(klo, khi, [&](int kk) {
-                    return qi_arr(i,j,kk) != Real(0.0);
-                });
+                const int km = sedimentation_num_levels(klo, khi, ktop_arr(i,j,k2d,2));
 
                 // Fill column arrays
                 sed_node_scratch_arr(i,j,klo,WDM6SedNodeScratch::zi) = Real(0.0);
@@ -3202,12 +3181,6 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                 }
             });
 
-
-
-            // When SHOC owns condensation, activation only moves number, as in
-            // Morrison; the vapor-to-cloud mass and its heating would count
-            // SHOC's condensation twice. Number is then only activated where
-            // SHOC has made cloud water, so nc never runs ahead of qc.
             BL_PROFILE_VAR_STOP(prof_rates);
 
             // The rest does nothing in a cell with no cloud, ice or rain that is not
@@ -3221,6 +3194,10 @@ void WDM6::AdvanceColumns (const Real& dt_advance,
                     || amrex::max(qv_arr(i,j,k), Real(qmin)) > qsatw_arr(i,j,k);
             });
 
+            // When SHOC owns condensation, activation only moves number, as in
+            // Morrison; the vapor-to-cloud mass and its heating would count
+            // SHOC's condensation twice. Number is then only activated where
+            // SHOC has made cloud water, so nc never runs ahead of qc.
             const bool do_cond = m_do_cond;
             cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (rhw_arr(i,j,k) > Real(1.0) && (do_cond || qc_arr(i,j,k) > Real(qmin))) {

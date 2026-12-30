@@ -98,20 +98,18 @@ sedimentation_add_level (const amrex::Array4<amrex::Real>& sed, int n, int i, in
 }
 
 /**
- * Number of levels, counted up from klo, that sedimentation has to treat in column (i,j).
+ * Number of levels, counted up from klo, that sedimentation has to treat in a column whose
+ * highest level that holds anything is ktop.
  *
- * That is up to the highest level where holds(k) is true, plus two empty ones (as far as khi
- * allows). The levels above are empty and stay so. With two empty levels on top, the interface
- * winds and departure points come out the same as they would for the whole column.
+ * That is up to ktop, plus two empty levels (as far as khi allows). The levels above are empty
+ * and stay so. With two empty levels on top, the interface winds and departure points come out
+ * the same as they would for the whole column.
  */
-template <typename P>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 int
-sedimentation_num_levels (int klo, int khi, P const& holds) noexcept
+sedimentation_num_levels (int klo, int khi, int ktop) noexcept
 {
-    int k = khi;
-    while (k > klo && !holds(k)) { --k; }
-    return amrex::min(k + 2, khi) - klo + 1;
+    return amrex::min(ktop + 2, khi) - klo + 1;
 }
 
 /**

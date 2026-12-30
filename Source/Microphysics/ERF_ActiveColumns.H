@@ -20,8 +20,10 @@ class ActiveCells
 public:
     /**
      * \param[in] box       cells to consider
-     * \param[in] is_active device callable (int i, int j, int k) -> bool; called twice per cell,
-     *                      so it should only look up or compare a few values
+     * \param[in] is_active device callable (int i, int j, int k) -> bool; called twice per cell
+     *                      on a GPU, so it should only look up or compare a few values
+     *
+     * On a GPU this waits for the kernels launched before it, to get the length of the list.
      */
     template <typename P>
     void find (const amrex::Box& box, P const& is_active)
@@ -32,14 +34,17 @@ public:
         const int ilo = m_ilo = box.smallEnd(0);
         const int jlo = m_jlo = box.smallEnd(1);
         const int klo = m_klo = box.smallEnd(2);
-        const int nx  = m_nx  = box.length(0);
-        const int ny  = m_ny  = box.length(1);
+        m_nx = box.length(0);
+        m_ny = box.length(1);
         AMREX_ASSERT(box.numPts() <= amrex::Long(std::numeric_limits<int>::max()));
         const int ncell = static_cast<int>(box.numPts());
 
         m_cells.resize(ncell);
         int* const p_cells = m_cells.data();
 
+#ifdef AMREX_USE_GPU
+        const int nx = m_nx;
+        const int ny = m_ny;
         auto const active = [=] AMREX_GPU_DEVICE (int n) noexcept -> bool
         {
             return is_active(ilo + n % nx, jlo + (n / nx) % ny, klo + n / nx / ny);
@@ -49,6 +54,17 @@ public:
             [=] AMREX_GPU_DEVICE (int n) -> int { return active(n) ? 1 : 0; },
             [=] AMREX_GPU_DEVICE (int n, int const& m) { if (active(n)) { p_cells[m] = n; } },
             amrex::Scan::Type::exclusive, amrex::Scan::retSum);
+#else
+        int n = 0;
+        for (int k = klo; k <= box.bigEnd(2); ++k) {
+            for (int j = jlo; j <= box.bigEnd(1); ++j) {
+                for (int i = ilo; i <= box.bigEnd(0); ++i) {
+                    if (is_active(i,j,k)) { p_cells[m_nactive++] = n; }
+                    ++n;
+                }
+            }
+        }
+#endif
     }
 
     /** \param[in] f device callable (int i, int j, int k) */
@@ -82,14 +98,24 @@ private:
 /**
  * ParallelFor over only those cells of box for which is_active(i,j,k) is true: an ActiveCells
  * list used for one kernel.
+ *
+ * On a CPU no list is made: is_active is called right before f in each cell, so it must not
+ * depend on what f changes in other cells.
  */
 template <typename P, typename F>
 void
 ParallelForActiveCells (const amrex::Box& box, P const& is_active, F const& f)
 {
+#ifdef AMREX_USE_GPU
     ActiveCells cells;
     cells.find(box, is_active);
     cells.ParallelFor(f);
+#else
+    amrex::ParallelFor(box, [=] (int i, int j, int k) noexcept
+    {
+        if (is_active(i,j,k)) { f(i,j,k); }
+    });
+#endif
 }
 
 /**
@@ -100,7 +126,8 @@ ParallelForActiveCells (const amrex::Box& box, P const& is_active, F const& f)
  * launching over all of them leaves most of the GPU idle. This makes a list of the active
  * columns first and launches one thread for each, in the order of box2d.
  *
- * The caller must make sure that skipping f in an inactive column changes nothing.
+ * The caller must make sure that skipping f in an inactive column changes nothing. For several
+ * kernels over the same columns, use one ActiveCells list of box2d.
  *
  * \param[in] box2d     box one cell thick in z; its (i,j) are the columns
  * \param[in] is_active device callable (int i, int j) -> bool
@@ -111,35 +138,8 @@ void
 ParallelForActiveColumns (const amrex::Box& box2d, P const& is_active, F const& f)
 {
     AMREX_ASSERT(box2d.length(2) == 1);
-
-    const int ilo = box2d.smallEnd(0);
-    const int jlo = box2d.smallEnd(1);
-    const int klo = box2d.smallEnd(2);
-    const int nx  = box2d.length(0);
-    const int ncol = static_cast<int>(box2d.numPts());
-    if (ncol <= 0) { return; }
-
-    // Async: these are freed when this function returns, which may be before f has run
-    amrex::Gpu::AsyncVector<int> active(ncol);
-    amrex::Gpu::AsyncVector<int> columns(ncol);
-    int* const p_active  = active.data();
-    int* const p_columns = columns.data();
-
-    amrex::ParallelFor(ncol, [=] AMREX_GPU_DEVICE (int n) noexcept
-    {
-        p_active[n] = is_active(ilo + n % nx, jlo + n / nx) ? 1 : 0;
-    });
-
-    const int nactive = amrex::Scan::PrefixSum<int>(ncol,
-        [=] AMREX_GPU_DEVICE (int n) -> int { return p_active[n]; },
-        [=] AMREX_GPU_DEVICE (int n, int const& m) { if (p_active[n]) { p_columns[m] = n; } },
-        amrex::Scan::Type::exclusive, amrex::Scan::retSum);
-
-    amrex::ParallelFor(nactive, [=] AMREX_GPU_DEVICE (int m) noexcept
-    {
-        const int n = p_columns[m];
-        f(ilo + n % nx, jlo + n / nx, klo);
-    });
+    ParallelForActiveCells(box2d,
+        [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept -> bool { return is_active(i,j); }, f);
 }
 
 #endif

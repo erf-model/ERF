@@ -414,7 +414,9 @@ void wsm6_nislfv_rain_plm6_scratch (int km,
                                     Array4<Real> const& sed_cell,
                                     Array4<Real> const& sed_node,
                                     int i_s, int j_s, int klo_s,
-                                    Real pvts, Real pvtg)
+                                    Real pvts, Real pvtg, Real bvtg, Real pidn0g,
+                                    Real rslopegmax, Real rslopegbmax,
+                                    Real rslopeg2max, Real rslopeg3max)
 {
     auto DZ     = [&](int k) -> amrex::Real { return dz_arr(i_s, j_s, klo_s + k); };
     auto DEN    = [&](int k) -> amrex::Real { return den_arr(i_s, j_s, klo_s + k); };
@@ -433,21 +435,12 @@ void wsm6_nislfv_rain_plm6_scratch (int km,
 
     constexpr Real pi = Real(3.141592653589793238462643383279502884);
     const Real dens = WSM6::dens_snow;
-    const Real n0g = Real(4.0e6);
-    const Real deng = Real(500.0);
-    const Real bvtg = Real(0.8);
-    const Real lamdagmax = Real(6.0e4);
 
     const Real pidn0s = pi * dens * WSM6::n0s;
-    const Real pidn0g = pi * deng * n0g;
     const Real rslopesmax = Real(1.0) / WSM6::lamdasmax;
     const Real rslopesbmax = std::pow(rslopesmax, WSM6::bvts);
     const Real rslopes2max = rslopesmax * rslopesmax;
     const Real rslopes3max = rslopes2max * rslopesmax;
-    const Real rslopegmax = Real(1.0) / lamdagmax;
-    const Real rslopegbmax = std::pow(rslopegmax, bvtg);
-    const Real rslopeg2max = rslopegmax * rslopegmax;
-    const Real rslopeg3max = rslopeg2max * rslopegmax;
 
     Real allold = Real(0.0);
     for (int k = 0; k < km; ++k) {
@@ -926,6 +919,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         FArrayBox work2_fab(fab_box,1, Arena_Used);     FArrayBox workdiffw_fab(fab_box,1, Arena_Used);
         FArrayBox workdiffi_fab(fab_box,1, Arena_Used);
         FArrayBox work1c_fab(fab_box,1, Arena_Used);
+        IArrayBox ktop_fab(fab_box2d,2, Arena_Used);   // see ktop_arr
         FArrayBox fall_r_fab(fab_box,1, Arena_Used);    FArrayBox fall_s_fab(fab_box,1, Arena_Used);
         FArrayBox fall_g_fab(fab_box,1, Arena_Used);    FArrayBox fallc_fab(fab_box,1, Arena_Used);
         FArrayBox sed_cell_scratch_fab(fab_box, WSM6SedCellScratch::NumComps, Arena_Used);
@@ -979,6 +973,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         auto const& workdiffw_arr = workdiffw_fab.array();
         auto const& workdiffi_arr = workdiffi_fab.array();
         auto const& work1c_arr    = work1c_fab.array();
+        // Highest level of each column that holds rain, snow or graupel (0) or cloud ice (1) when
+        // that starts to fall; below klo if there is none
+        auto const& ktop_arr      = ktop_fab.array();
         auto const& fall_r_arr    = fall_r_fab.array();
         auto const& fall_s_arr    = fall_s_fab.array();
         auto const& fall_g_arr    = fall_g_fab.array();
@@ -1113,6 +1110,8 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 fall_s_arr(i,j,klo) = Real(0.0);
                 fall_g_arr(i,j,klo) = Real(0.0);
                 fallc_arr(i,j,klo)  = Real(0.0);
+                ktop_arr(i,j,0,0) = klo - 1;
+                ktop_arr(i,j,0,1) = klo - 1;
             });
 
             const auto has_precip = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
@@ -1145,7 +1144,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             const Real n0g_loc         = m_n0g;
 
             // The sedimentation below does not use the fall speeds of the other cells
-            ParallelForActiveCells(box, has_precip, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                if (!has_precip(i,j,k)) { return; }
+                Gpu::Atomic::Max(ktop_arr.ptr(i,j,0,0), k);
                 qrs_tmp_r_arr(i,j,k) = qr_arr(i,j,k);
                 qrs_tmp_s_arr(i,j,k) = qs_arr(i,j,k);
                 qrs_tmp_g_arr(i,j,k) = qg_arr(i,j,k);
@@ -1183,16 +1184,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             // A column with no rain, snow or graupel is left as it is: its fall terms were
             // zeroed above and nothing crosses its faces.
             ParallelForActiveColumns(box2d,
-            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
-                for (int k = klo; k <= khi; ++k) {
-                    if (qr_arr(i,j,k) != Real(0.0) || qs_arr(i,j,k) != Real(0.0) || qg_arr(i,j,k) != Real(0.0)) { return true; }
-                }
-                return false;
-            },
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return ktop_arr(i,j,0,0) >= klo; },
             [=] AMREX_GPU_DEVICE (int i, int j, int) {
-                const int km = sedimentation_num_levels(klo, khi, [&](int k) {
-                    return qr_arr(i,j,k) != Real(0.0) || qs_arr(i,j,k) != Real(0.0) || qg_arr(i,j,k) != Real(0.0);
-                });
+                const int km = sedimentation_num_levels(klo, khi, ktop_arr(i,j,0,0));
 
                 constexpr Real qsum_min = Real(1.0e-15);
                 Real delqrs1_col = Real(0.0);
@@ -1237,7 +1231,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     WSM6SedCellScratch::rq_g,
                     &delqrs2_col, &delqrs3_col, dtcld, 1,
                     delz_arr, den_arr, denfac_arr, t_arr,
-                    sed_cell_scratch_arr, sed_node_scratch_arr, i, j, klo, pvts, pvtg);
+                    sed_cell_scratch_arr, sed_node_scratch_arr, i, j, klo, pvts, pvtg,
+                    bvtg_loc, pidn0g_loc, rslopegmax_loc, rslopegbmax_loc,
+                    rslopeg2max_loc, rslopeg3max_loc);
 
                 // G5d: update species. The face fluxes are what the cells above each face lose:
                 // the top-down sums of rho*q*dz before, minus those after.
@@ -1361,11 +1357,10 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             });
 
             // G8: cloud ice sedimentation/fallout [lines 708-735]
-            ParallelForActiveCells(box,
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
-                return qi_arr(i,j,k) > Real(0.0);
-            },
-            [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                if (qi_arr(i,j,k) == Real(0.0)) { return; }
+                Gpu::Atomic::Max(ktop_arr.ptr(i,j,0,1), k);
+                if (qi_arr(i,j,k) < Real(0.0)) { return; }
                 const Real xni = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
                 const Real xmi = den_arr(i,j,k) * qi_arr(i,j,k) / xni;
                 const Real diameter = amrex::max(
@@ -1378,16 +1373,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             BL_PROFILE_VAR("WSM6::ice_sedimentation", prof_ice_sed);
             // As above, a column with no cloud ice is left as it is
             ParallelForActiveColumns(box2d,
-            [=] AMREX_GPU_DEVICE (int i, int j) -> bool {
-                for (int k = klo; k <= khi; ++k) {
-                    if (qi_arr(i,j,k) != Real(0.0)) { return true; }
-                }
-                return false;
-            },
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return ktop_arr(i,j,0,1) >= klo; },
             [=] AMREX_GPU_DEVICE (int i, int j, int) {
-                const int km = sedimentation_num_levels(klo, khi, [&](int k) {
-                    return qi_arr(i,j,k) != Real(0.0);
-                });
+                const int km = sedimentation_num_levels(klo, khi, ktop_arr(i,j,0,1));
                 Real delqi_col = Real(0.0);
 
                 sed_node_scratch_arr(i,j,klo,WSM6SedNodeScratch::zi) = Real(0.0);
@@ -1471,7 +1459,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             // WSM6-CPP TAG: RATES_ZERO
             //   legacy_group: G2
             //   process: Zero all process rates each sub-step
-            //   compare_vars: prevp, psdep, pgdep, praut, psaut, pgaut, pracw, praci, psaci, pracs, pidep, pcond, psmlt, pgmlt, pseml, psevp, fall_r, fall_s, fall_g, fallc
+            //   compare_vars: prevp, psdep, pgdep, praut, psaut, pgaut, pracw, praci, psaci, pracs, pidep, pcond, pseml, psevp
             cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 prevp_arr(i,j,k) = Real(0.0); psdep_arr(i,j,k) = Real(0.0);
                 pgdep_arr(i,j,k) = Real(0.0); praut_arr(i,j,k) = Real(0.0);

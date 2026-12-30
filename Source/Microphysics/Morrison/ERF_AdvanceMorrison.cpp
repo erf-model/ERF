@@ -763,7 +763,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             morr_arr(i,j,k,MORRInd::qscu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qscuten_arr);              // SNOW FROM CUMULUS PARAMETERIZATION
             morr_arr(i,j,k,MORRInd::qicu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qicuten_arr);              // ICE FROM CUMULUS PARAMETERIZATION
 
-            // Tendencies: the processes add to these (nc3dten is zeroed in the column loop)
+            // Tendencies: the processes add to these (nc3dten is zeroed in cell_setup below)
             morr_arr(i,j,k,MORRInd::qc3dten)  = Real(0);
             morr_arr(i,j,k,MORRInd::qi3dten)  = Real(0);
             morr_arr(i,j,k,MORRInd::qni3dten) = Real(0);
@@ -777,7 +777,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             morr_arr(i,j,k,MORRInd::qv3dten)  = Real(0);
 
             // Size distribution parameters: set only where their species is present
-            // (lami is zeroed in the column loop)
+            // (lami is zeroed in cell_setup below)
             morr_arr(i,j,k,MORRInd::lamc)   = Real(0);
             morr_arr(i,j,k,MORRInd::lams)   = Real(0);
             morr_arr(i,j,k,MORRInd::lamr)   = Real(0);
