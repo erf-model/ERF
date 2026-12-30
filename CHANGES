@@ -8,6 +8,9 @@
        anelastic w is now within 6-13% (relative L2) of a converged compressible run over
        600 s and within 1-2% of pseudo-incompressible. Compressible and pseudo-
        incompressible levels do not change
+    -- FillIntermediatePatch on a refined level fills the ghost cells of the conserved state in
+       place. It used to fill a temporary with every component on the whole level and copy it
+       back, on every acoustic substep. Results do not change
     -- Force-restore ground with erf.radiation.seb_surface_layer_uses_moisture and a soil type:
        the surface mixing ratio is formed at the stability of the same step's flux, not the
        last step's, and with the flux kernel's own lower limit of the log-law bracket. The

@@ -116,15 +116,9 @@ ERF::FillIntermediatePatch (int lev, double time_d,
     else
     {
         //
-        // We must fill a temporary then copy it back so we don't double add/subtract
+        // The state is filled in place: only its ghost cells change.
         //
-        MultiFab mf(mfs_vel[Vars::cons]->boxArray(),mfs_vel[Vars::cons]->DistributionMap(),
-                    mfs_vel[Vars::cons]->nComp()   ,mfs_vel[Vars::cons]->nGrowVect());
-        //
-        // Set all components to bogus_large_value, then copy just the density from *mfs_vel[Vars::cons]
-        //
-        mf.setVal(bogus_large_value);
-        MultiFab::Copy(mf,*mfs_vel[Vars::cons],Rho_comp,Rho_comp,1,mf.nGrowVect());
+        MultiFab& mf = *mfs_vel[Vars::cons];
 
         // Which coarse time level(s) to take is decided in double precision
         const TimeLevelSel csel = select_time_level(time_d, t_old[lev-1], t_new[lev-1]);
@@ -145,22 +139,22 @@ ERF::FillIntermediatePatch (int lev, double time_d,
         FillPatchTwoLevelsCons(lev, mf, IntVect{ng_cons}, time_rel, cmf, ctime, fmf, ftime,
                                icomp_cons, icomp_cons, ncomp_cons, icomp_cons);
 
-        // Impose physical bc's on fine data (note time and 0 are not used)
-        // Note that we do this after the FillPatch because imposing physical bc's on fine ghost
-        //      cells that need to be filled from coarse requires that we have done the interpolation first
-        // Quantities ingested from boundary planes are not imposed by physbcs_cons; the density
-        // among them is also read by MomentumToVelocity below at the ingested faces
-        if (m_r2d && !solverChoice.use_real_bcs) {
-            fill_from_bndryregs(lev, {&mf, mfs_vel[Vars::xvel], mfs_vel[Vars::yvel], mfs_vel[Vars::zvel]},
-                                time_d, true);
-        }
-        bool do_fb = true; bool do_terrain_adjustment = false;
-        (*physbcs_cons[lev])(mf,*mfs_vel[Vars::xvel],*mfs_vel[Vars::yvel],
-                             icomp_cons,ncomp_cons,IntVect{ng_cons},time,BCVars::cons_bc,
-                             do_fb, do_terrain_adjustment);
+        // The physical bc's of the conserved state are imposed at the end of this routine: until
+        // then its ghost cells outside the domain are not valid.  The one exception is the
+        // density, which MomentumToVelocity below reads there, so it gets its bc's here too.
+        // This comes after the FillPatch because imposing physical bc's on fine ghost cells that
+        // need to be filled from coarse requires that we have done the interpolation first.
+        // The planes read from a file are not imposed by physbcs_cons, so they go in before it.
+        if (!cons_only && icomp_cons == Rho_comp) {
+            const bool planes = (m_r2d && !solverChoice.use_real_bcs);
+            if (planes) { fill_from_bndryregs(lev, mfs_vel, time_d, true); }
 
-        // Make sure to only copy back the components we worked on
-        MultiFab::Copy(*mfs_vel[Vars::cons],mf,icomp_cons,icomp_cons,ncomp_cons,IntVect{ng_cons});
+            // The FillPatch has filled the ghost cells the level's own boxes cover
+            bool do_fb = planes; bool do_terrain_adjustment = false;
+            (*physbcs_cons[lev])(mf,*mfs_vel[Vars::xvel],*mfs_vel[Vars::yvel],
+                                 Rho_comp,1,IntVect{ng_cons},time,BCVars::cons_bc,
+                                 do_fb, do_terrain_adjustment);
+        }
 
         // *****************************************************************************************
 
