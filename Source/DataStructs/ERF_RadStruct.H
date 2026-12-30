@@ -676,10 +676,12 @@ public:
    * @brief The canopy of the moisture coupling is, column by column, the MODIS land-use
    * category of the wrfinput file (IVGTYP) in place of the one category
    * seb_vegetation_type: each land column takes that category's RS, RSMAX, RGL, TOPT and
-   * HS, and a column of a category without vegetation (LAI 0 all year in Noah-MP's table:
+   * HS (ball_berry: VCMX25, MP and TMIN; seb_soil_under_canopy: HVT, CWPVT and Z0MVT), and a
+   * column of a category without vegetation (LAI 0 all year in Noah-MP's table:
    * 13 urban, 15 snow and ice, 16 barren, 17 water, 20 barren tundra) is bare ground
    * (vegetated fraction 0). The other land columns keep
-   * seb_vegetation_fraction and seb_leaf_area_index, one value for the domain, and a water
+   * seb_vegetation_fraction, seb_leaf_area_index and seb_stem_area_index, one value for the
+   * domain, and a water
    * column keeps seb_vegetation_type's values. The roughness length keeps
    * seb_vegetation_type's. Holder, levels and restart as for seb_soil_type_from_file.
    * Requires seb_surface_layer_uses_moisture, seb_vegetation_type (so seb_soil_type too),
@@ -716,6 +718,25 @@ public:
    * for the whole run.
    */
   bool seb_leaf_area_index_follows_date = false;
+
+  /**
+   * @brief Let the soil under the canopy evaporate too (ERF_CanopyAir.H): the vegetated
+   * fraction then has leaves and, under them, soil with the bare soil's resistance and pore
+   * humidity behind Noah-MP's aerodynamic resistance under the canopy (HVT, CWPVT, Z0MVT and
+   * Z0SOIL of its tables, and the leaf plus stem area index). The two meet in the canopy air,
+   * whose humidity the stomata take, with jarvis and with ball_berry. Needs
+   * seb_vegetation_type (which needs seb_surface_layer_uses_moisture and seb_soil_type).
+   * Default false: the vegetated fraction transpires only.
+   */
+  bool seb_soil_under_canopy = false;
+
+  /**
+   * @brief Stem area index [m^2/m^2] of the vegetated fraction, which with the leaf area
+   * index slows the wind under the canopy (seb_soil_under_canopy; giving it otherwise stops at
+   * start-up). Default: the land-use category's monthly values at start_datetime, and at the
+   * model date with seb_leaf_area_index_follows_date, as for seb_leaf_area_index.
+   */
+  amrex::Real seb_stem_area_index = -1.0;
 
   /**
    * @brief Land roughness length [m] the coupled surface layer takes when erf.most.z0 is
@@ -813,8 +834,8 @@ public:
    * from its soil and its surface water q_s, in place of C1 = 1: seb_surface_moisture_c1 (ERF_SimplifiedSEB.H), Noilhan and Planton
    * (1989), Eq. (19), with C1sat of their Table 2 for the column's soil category scaled by
    * seb_moisture_layer_depth_m / 0.1 m, and the porosity, wilting point and exponent b of
-   * Noah-MP's category. The bare-soil evaporation of the balance (the surface layer's
-   * bare-soil share of the latent heat) and, with the hydrology, the rain and snow water
+   * Noah-MP's category. The soil's evaporation in the balance (the surface layer's
+   * soil's share of the latent heat) and, with the hydrology, the rain and snow water
    * enter the surface layer through C1, integrated over each step (SEBMoistureC1); the
    * transpiration does not enter it (NP89 Eq. 11; the deep reservoir takes it, Eq. 12),
    * and the surface layer is bounded by the column's porosity. Needs seb_prognostic_enable and a seb_soil_type with a
@@ -1302,6 +1323,8 @@ public:
    * - erf.radiation.seb_vegetation_fraction (real, optional, default 1, in [0, 1])
    * - erf.radiation.seb_leaf_area_index (real, optional, default from the table at the start date, >= 0)
    * - erf.radiation.seb_leaf_area_index_follows_date (bool, optional, default false; needs seb_vegetation_type and start_datetime; not with seb_leaf_area_index)
+   * - erf.radiation.seb_soil_under_canopy (bool, optional, default false; needs seb_vegetation_type)
+   * - erf.radiation.seb_stem_area_index (real, optional, default from the table at the start date, >= 0; needs seb_soil_under_canopy; not with seb_leaf_area_index_follows_date)
    * - erf.radiation.seb_soil_type_from_file (bool, optional, default false)
    * - erf.radiation.seb_vegetation_type_from_file (bool, optional, default false)
    * - erf.radiation.seb_hfx_default (real, optional, default 0.0)

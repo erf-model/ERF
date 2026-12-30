@@ -21,10 +21,11 @@ import sys
 COLUMNS = ['BB', 'DRYSMC', 'MAXSMC', 'REFSMC', 'SATPSI', 'SATDK', 'WLTSMC', 'QTZ']
 
 
+MONTHS = ('JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+          'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC')
 VEGETATION_COLUMNS = ['RS', 'RGL', 'HS', 'TOPT', 'RSMAX', 'Z0MVT',
                       'VCMX25', 'MP', 'TMIN'] + [
-    'LAI_' + m for m in ('JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
-                         'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC')]
+    'LAI_' + m for m in MONTHS] + ['HVT', 'CWPVT'] + ['SAI_' + m for m in MONTHS]
 
 # Ball-Berry constants of the vegetation header -> the MODIS row that must hold that one
 # value in every vegetated category (C3PSN must be 1 there: the balance has C3 plants only).

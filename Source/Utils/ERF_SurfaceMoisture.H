@@ -31,13 +31,16 @@ namespace erf_surface_moisture {
  * which the snow's masking by the canopy takes (erf.radiation.seb_snow_canopy_masking,
  * ERF_ForceRestoreSnow.H). With erf.radiation.seb_stomatal_resistance = ball_berry the canopy
  * resistance needs the air's humidity inside its iteration, so the surface layer forms it
- * whole (ERF_BallBerry.H) from the last five components: the leaf's carboxylation rate at
- * 25 C with its nitrogen and soil-water factors [umol/m^2/s], the slope MP, the absorbed
- * light [W/m^2], the leaf area index and TMIN [K]; it writes the result into
- * CanopyResistanceWithoutVPD, with an HS of 0. The five are 0 with the Jarvis form. Absent pieces are a fraction of 0, a roughness length of 0,
- * resistances of no_flux_resistance (1e6 s/m), a relative humidity of 1 and an HS of 0.
- * With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
- * parameters differ from column to column.
+ * whole (ERF_BallBerry.H) from the components LeafCapacity to LeafMinTemperature: the
+ * leaf's carboxylation rate at 25 C with its nitrogen and soil-water factors [umol/m^2/s],
+ * the slope MP, the absorbed light [W/m^2], the leaf area index and TMIN [K]; it writes
+ * the result into CanopyResistanceWithoutVPD, with an HS of 0. The five are 0 with the
+ * Jarvis form. With erf.radiation.seb_soil_under_canopy the vegetated fraction has soil
+ * under its leaves: UnderCanopyResistance is the aerodynamic resistance between that soil
+ * and the canopy air times u* [1] (ERF_CanopyAir.H), and 0 without. Absent pieces are a
+ * fraction of 0, a roughness length of 0, resistances of no_flux_resistance (1e6 s/m), a
+ * relative humidity of 1 and an HS of 0. With erf.radiation.seb_soil_type_from_file and
+ * seb_vegetation_type_from_file the parameters differ from column to column.
  */
 enum Component : int {
     SoilFactor = 0,
@@ -52,6 +55,7 @@ enum Component : int {
     LeafLight,
     LeafAreaIndex,
     LeafMinTemperature,
+    UnderCanopyResistance,
     NumComponents
 };
 
@@ -142,6 +146,27 @@ aerodynamic_resistance (const amrex::Real z_ref,
 }
 
 /**
+ * The friction velocity [m/s] of surface_layer_aerodynamic_resistance: the last u*, or
+ * before the first flux (u* is @p unset or non-finite) its neutral first guess, floored at
+ * 1e-3 m/s as there.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+surface_layer_friction_velocity (const amrex::Real z_ref,
+                                 const amrex::Real z0,
+                                 const amrex::Real u_star,
+                                 const amrex::Real wind,
+                                 const amrex::Real wind_min,
+                                 const amrex::Real kappa,
+                                 const amrex::Real unset)
+{
+    const bool known = (u_star != unset) && amrex::Math::isfinite(u_star);
+    const amrex::Real ustar = known ? u_star
+        : kappa * amrex::max(wind, wind_min) / amrex::max(std::log(z_ref / z0), amrex::Real(1.0));
+    return amrex::max(ustar, amrex::Real(1.0e-3));
+}
+
+/**
  * The aerodynamic resistance [s/m] the surface layer's moisture flux sees over a land
  * column whose skin temperature the two-stream balance gives it.
  *
@@ -166,12 +191,11 @@ surface_layer_aerodynamic_resistance (const similarity_funs& sfuns,
                                       const amrex::Real kappa,
                                       const amrex::Real unset)
 {
-    amrex::Real ustar = u_star;
+    const amrex::Real ustar = surface_layer_friction_velocity(z_ref, z0, u_star, wind,
+                                                              wind_min, kappa, unset);
     amrex::Real psi_h = amrex::Real(0.0);
-    if (ustar == unset || !amrex::Math::isfinite(ustar)) {
-        ustar = kappa * amrex::max(wind, wind_min) /
-                amrex::max(std::log(z_ref / z0), amrex::Real(1.0));
-    } else if (olen != unset && amrex::Math::isfinite(olen) && olen != amrex::Real(0.0)) {
+    if (u_star != unset && amrex::Math::isfinite(u_star) &&
+        olen != unset && amrex::Math::isfinite(olen) && olen != amrex::Real(0.0)) {
         psi_h = sfuns.calc_psi_h2(z_ref / olen);
     }
     return aerodynamic_resistance(z_ref, z0, psi_h, kappa, ustar);
@@ -208,12 +232,8 @@ two_source_surface_mixing_ratio (const amrex::Real r_a,
 }
 
 /**
- * The bare-soil share of the two-source flux of two_source_surface_mixing_ratio:
- *
- *   E_g / E = g / (g + c),  g = (1 - f_veg) (rh_ground q_sat - q_air) / (r_a + r_soil),
- *                           c = f_veg (q_sat - q_air) / (r_a + r_c),
- *
- * 1 without a canopy (f_veg = 0). The force-restore surface water takes C1 on this part of
+ * The soil's share g / (g + c) of a flux made of the soil's part g and the canopy's part c.
+ * The force-restore surface water takes C1 on this part of
  * the latent heat only (Noilhan and Planton 1989, Eq. 11). s E = g / (g + c) E is the
  * bare-soil flux, bounded as the total E (proportional to g + c) goes to zero; where the two
  * parts cancel (the soil takes up the vapor the canopy gives off) the ratio itself is
@@ -224,6 +244,27 @@ two_source_surface_mixing_ratio (const amrex::Real r_a,
  * which differs from g / (g + c) by a relative 1e-6 where |g + c| >= |g| + |c| / 1000 and is 0
  * where g + c = 0, and where neither part carries a flux. s is negative when the soil takes up
  * vapor while the canopy transpires, and above 1 when it takes up more than the net dew.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+ground_share_of_fluxes (const amrex::Real g, const amrex::Real c)
+{
+    const amrex::Real sum = g + c;
+    const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(g) + std::abs(c));
+    const amrex::Real den = sum * sum + eps * eps;
+    if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
+    const amrex::Real s = g * sum / den;
+    return amrex::Math::isfinite(s) ? s : amrex::Real(0.0);
+}
+
+/**
+ * The bare-soil share of the two-source flux of two_source_surface_mixing_ratio
+ * (ground_share_of_fluxes), with
+ *
+ *   g = (1 - f_veg) (rh_ground q_sat - q_air) / (r_a + r_soil),
+ *   c = f_veg (q_sat - q_air) / (r_a + r_c),
+ *
+ * 1 without a canopy (f_veg = 0).
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real
@@ -240,12 +281,7 @@ two_source_ground_share (const amrex::Real r_a,
     const amrex::Real rh = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), rh_ground));
     const amrex::Real g = (amrex::Real(1.0) - f) * (rh * q_sat - q_air) / (r_a + r_soil);
     const amrex::Real c = f * (q_sat - q_air) / (r_a + r_c);
-    const amrex::Real sum = g + c;
-    const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(g) + std::abs(c));
-    const amrex::Real den = sum * sum + eps * eps;
-    if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
-    const amrex::Real s = g * sum / den;
-    return amrex::Math::isfinite(s) ? s : amrex::Real(0.0);
+    return ground_share_of_fluxes(g, c);
 }
 
 } // namespace erf_surface_moisture

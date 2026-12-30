@@ -319,22 +319,25 @@ public:
     void fill_moisture_c1_terms (int lev, amrex::MultiFab& dst) const;
 
     /**
-     * @brief Write into component @p dst_comp of @p dst the bare-soil share of the latent
-     * heat that the surface layer formed the surface mixing ratio with (its two-source flux,
-     * fill_qsurf_with_skin_moisture), which C1 takes in step(): 1 without a canopy; -999
+     * @brief Write into component @p dst_comp of @p dst the soil's share of the latent
+     * heat that the surface layer formed the surface mixing ratio with
+     * (fill_qsurf_with_skin_moisture), the bare soil's and with seb_soil_under_canopy that of
+     * the soil under the canopy, which C1 takes in step(): 1 without a canopy; -999
      * where @p footprint or @p land_mask leave the column out, and in every column before
      * the level's first step since define_level (the share is not part of the checkpoint).
      *
-     * @return false, with @p dst untouched, without erf.radiation.seb_moisture_c1_from_soil
-     *         and erf.radiation.seb_surface_layer_uses_moisture, or before the level is built.
+     * @return false, with @p dst untouched, with neither erf.radiation.seb_moisture_c1_from_soil
+     *         nor erf.radiation.seb_soil_under_canopy, without
+     *         erf.radiation.seb_surface_layer_uses_moisture, or before the level is built.
      */
     [[nodiscard]] bool fill_ground_evaporation_share (int lev, amrex::MultiFab& dst, int dst_comp,
                                                       const amrex::MultiFab* footprint = nullptr,
                                                       const amrex::iMultiFab* land_mask = nullptr) const;
 
     /**
-     * @brief The field the surface layer writes the bare-soil share of the latent heat into
-     * (on the layout of seb_surface_moisture), or nullptr when C1 does not use it. The owner
+     * @brief The field the surface layer writes the soil's share of the latent heat into
+     * (on the layout of seb_surface_moisture), or nullptr when neither C1 nor the output of
+     * erf.radiation.seb_soil_under_canopy needs it. The owner
      * keeps it alive; ERF hands it to SurfaceLayer::set_skin_moisture.
      */
     [[nodiscard]] amrex::MultiFab* seb_ground_evaporation_share (int lev) noexcept;
@@ -367,6 +370,13 @@ public:
     [[nodiscard]] amrex::Real leaf_area_index (int lev) const;
 
     /**
+     * @brief The stem area index level @p lev's balance takes [m^2/m^2] with
+     * erf.radiation.seb_soil_under_canopy: erf.radiation.seb_stem_area_index, or with
+     * seb_leaf_area_index_follows_date its value at the date of leaf_area_index(lev).
+     */
+    [[nodiscard]] amrex::Real stem_area_index (int lev) const;
+
+    /**
      * @brief Write into component @p dst_comp of @p dst (on the level's 2D grids) the leaf
      * area index the balance takes: leaf_area_index(lev) on the vegetated land columns (with
      * erf.radiation.seb_vegetation_type_from_file those whose category has vegetation), 0 on
@@ -390,7 +400,8 @@ public:
      * resistance without its vapor-deficit factor (from the net shortwave the balance
      * holds divided by (1 - surface albedo) -- the sweep's with seb_use_radiation_fluxes,
      * seb_sw_flux_default otherwise -- and the skin temperature) and the canopy's
-     * vapor-deficit parameter HS. Absent pieces are a fraction of 0, resistances of
+     * vapor-deficit parameter HS; with erf.radiation.seb_soil_under_canopy, the resistance
+     * between the soil and the canopy air times u* (ERF_CanopyAir.H). Absent pieces are a fraction of 0, resistances of
      * 1e6 s/m and an HS of 0. nullptr
      * when the option is off or the level has not been built. Recomputed on every call,
      * on the valid cells; the halo is not filled.
@@ -675,11 +686,12 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c_from_soil; // heat capacity of the step (seb_heat_capacity_from_soil_water)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_c1;          // C1 terms of each column (seb_moisture_c1_from_soil; SEBMoistureC1 components), formed once per level layout
     amrex::Vector<int> m_c1_ready;                                  // m_c1 holds the terms of the level's soil (formed at its first step after define_level)
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_ground_share; // bare-soil share of the latent heat, written by the surface layer (seb_moisture_c1_from_soil)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_ground_share; // the soil's share of the latent heat, written by the surface layer (seb_moisture_c1_from_soil, seb_soil_under_canopy)
     amrex::Vector<int> m_restore_formed;                            // step() has run on the level since define_level, so m_restore_flux holds its update's term
     amrex::Vector<int> m_share_formed;                              // a step has run on the level since define_level, so the surface layer has written m_ground_share
     amrex::Vector<amrex::Real> m_lai;                               // leaf area index of each level (set_model_time)
-    amrex::Vector<double> m_lai_time;                               // the model time of m_lai (set_model_time); NaN before the first
+    amrex::Vector<amrex::Real> m_sai;                               // stem area index of each level (set_model_time)
+    amrex::Vector<double> m_lai_time;                               // the model time of m_lai and m_sai (set_model_time); NaN before the first
     amrex::Vector<int> m_c1_noted;                                  // the count of columns without a Table 2 texture was printed
 
     // The downwelling radiation at the ground (surface_downwelling(), SFC_DOWN_NCOMP

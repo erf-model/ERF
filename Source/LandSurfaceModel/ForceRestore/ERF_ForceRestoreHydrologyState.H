@@ -101,7 +101,7 @@ public:
      * @param c1        the C1 term of the water into the surface layer, per column, in the
      *                  components of SEBMoistureC1 (erf.radiation.seb_moisture_c1_from_soil;
      *                  ForceRestoreLand::fill_moisture_c1_terms), or nullptr: C1 = 1
-     * @param ground_share the bare-soil share of the evaporation the balance took from q_s
+     * @param ground_share the soil's share of the evaporation the balance took from q_s
      *                  with C1 (ForceRestoreLand), or nullptr: 1. Where C1 is active, the
      *                  snow layer's sublimation enters q_s at this share and q_deep in full;
      *                  the balance took the rest of that water from the column alone

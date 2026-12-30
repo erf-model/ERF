@@ -625,3 +625,23 @@ TEST(SEBSoilMoisture, LeafAreaIndexAtAModelDate)
         EXPECT_EQ(lai, noahmp_leaf_area_index(*grass, day, days, false));
     }
 }
+
+TEST(SEBSoilMoisture, StemAreaIndexAtAModelDate)
+{
+    // The stem area index of erf.radiation.seb_soil_under_canopy, interpolated as the leaf
+    // area index is. Grassland, SAI_JUL = 0.8 and SAI_AUG = 1.3 of NoahmpTable.TBL: 5 August
+    // 2024 15:00 is day 217.625 of 366, month 7.1352, so a weight of 0.3648 on July.
+    const NoahMPVegetationParams* grass = noahmp_vegetation_params(10);
+    ASSERT_NE(grass, nullptr);
+    const std::string when = "2024-08-05 15:00:00";
+    const double epoch = static_cast<double>(getEpochTime(when, "%Y-%m-%d %H:%M:%S"));
+    Real sai = Real(-1.0);
+    std::string date;
+    ASSERT_TRUE(noahmp_stem_area_index_at(*grass, epoch, false, sai, date));
+    EXPECT_EQ(date, when);
+    const double month = 12.0 * 217.625 / 366.0;
+    const double july = 7.5 - month;
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-12) : Real(2.0e-5);
+    EXPECT_NEAR(sai, Real(july * 0.8 + (1.0 - july) * 1.3), rel);
+    EXPECT_NEAR(sai, Real(1.1176), Real(1.0e-4));
+}

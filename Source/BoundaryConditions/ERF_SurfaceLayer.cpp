@@ -10,6 +10,7 @@
 #include "ERF_SurfaceTemperature.H"
 #include "ERF_SurfaceMoisture.H"
 #include "ERF_BallBerry.H"
+#include "ERF_CanopyAir.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_Wstar.H"
 #include <array>
@@ -3558,14 +3559,15 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
     const Real dz = m_geom[lev].CellSize(2);
     const bool have_rho_qv = cons_in.nComp() > RhoQ1_comp;
     const bool use_resistances = m_skin_moisture_resistances_lev[lev] != 0;
-    // With the two-stream balance's C1 from the soil, the bare-soil share of the two-source
-    // flux, on the layout of the moisture field (erf.radiation.seb_moisture_c1_from_soil).
+    // With the two-stream balance's C1 from the soil or soil under the canopy, the soil's
+    // share of the flux, on the layout of the moisture field
+    // (erf.radiation.seb_moisture_c1_from_soil, erf.radiation.seb_soil_under_canopy).
     MultiFab* ground_share = (use_resistances && lev < static_cast<int>(m_skin_ground_share_lev.size()))
                            ? m_skin_ground_share_lev[lev] : nullptr;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
         ground_share == nullptr || (ground_share->boxArray() == moisture.boxArray() &&
                                     ground_share->DistributionMap() == moisture.DistributionMap()),
-        "The bare-soil share of the latent heat is not on the layout of the skin moisture.");
+        "The soil's share of the latent heat is not on the layout of the skin moisture.");
     // The canopy resistance by Ball-Berry, written back for the output
     // (erf.radiation.seb_stomatal_resistance).
     MultiFab* ball_berry = (use_resistances && lev < static_cast<int>(m_skin_ball_berry_lev.size()))
@@ -3660,31 +3662,64 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
                     sfuns, zref_arr(li,lj,k), z0_arr(li,lj,k), ustar_arr(li,lj,k),
                     olen_arr(li,lj,k), umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
                 Real r_c = no_flux_resistance;
-                if (!r_c_arr) {
-                    r_c = canopy_resistance(
-                        moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
-                        moist_arr(li,lj,k,VaporDeficitParameter), q_sat, q_air);
-                } else if (moist_arr(li,lj,k,VegetationFraction) > Real(0.0)) {
-                    const erf_ball_berry::Leaf leaf{
+                const Real f_veg = moist_arr(li,lj,k,VegetationFraction);
+                const Real r_u_ustar = moist_arr(li,lj,k,UnderCanopyResistance);
+                const bool soil_under_canopy = f_veg > Real(0.0) && r_u_ustar > Real(0.0);
+                erf_ball_berry::Leaf leaf{};
+                if (r_c_arr && f_veg > Real(0.0)) {
+                    leaf = erf_ball_berry::Leaf{
                         moist_arr(li,lj,k,LeafLight), t_skin,
                         getTgivenRandRTh(rho, rho_theta, rho_qv / rho), pressure.pressure,
                         erf_ball_berry::leaf_relative_humidity(q_air, q_sat, RdoRv),
                         moist_arr(li,lj,k,LeafCapacity), moist_arr(li,lj,k,LeafSlope),
                         moist_arr(li,lj,k,LeafMinTemperature)};
+                }
+                erf_canopy_air::Surface with_soil{};
+                if (soil_under_canopy) {
+                    // The canopy air joins the leaves and the soil under them
+                    // (erf.radiation.seb_soil_under_canopy). Where several humidities of the
+                    // canopy air balance, the search starts from the last step's, from q_surf,
+                    // which the checkpoint holds. A level that a regrid makes again starts
+                    // from the initial q_surf, and a ghost column no grid of the level holds
+                    // from its own, not from the valid column it copies.
+                    const Real q_surf_before = q_surf_arr(i,j,k);
+                    const Real r_u = r_u_ustar / surface_layer_friction_velocity(
+                        zref_arr(li,lj,k), z0_arr(li,lj,k), ustar_arr(li,lj,k),
+                        umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
+                    const Real r_soil = moist_arr(li,lj,k,SoilResistance);
+                    const Real rh_ground = moist_arr(li,lj,k,GroundRelativeHumidity);
+                    with_soil = r_c_arr
+                        ? erf_canopy_air::surface_with_soil_under_canopy(
+                              r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air,
+                              q_surf_before,
+                              erf_canopy_air::BallBerryCanopy{
+                                  leaf, moist_arr(li,lj,k,LeafAreaIndex), q_sat, RdoRv})
+                        : erf_canopy_air::surface_with_soil_under_canopy(
+                              r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air,
+                              q_surf_before,
+                              erf_canopy_air::JarvisCanopy{
+                                  moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
+                                  moist_arr(li,lj,k,VaporDeficitParameter), q_sat});
+                    r_c = with_soil.r_c;
+                } else if (!r_c_arr) {
+                    r_c = canopy_resistance(
+                        moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
+                        moist_arr(li,lj,k,VaporDeficitParameter), q_sat, q_air);
+                } else if (f_veg > Real(0.0)) {
                     r_c = erf_ball_berry::canopy_resistance(leaf, moist_arr(li,lj,k,LeafAreaIndex),
                                                             no_flux_resistance);
                 }
                 if (r_c_arr && i == li && j == lj) {
                     r_c_arr(i,j,k,CanopyResistanceWithoutVPD) = r_c;
                 }
-                q_surf_value = two_source_surface_mixing_ratio(
-                    r_a, r_c, moist_arr(li,lj,k,SoilResistance),
-                    moist_arr(li,lj,k,VegetationFraction), q_sat,
+                q_surf_value = soil_under_canopy ? with_soil.q_surf
+                                                 : two_source_surface_mixing_ratio(
+                    r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
                     moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
                 if (share_arr && i == li && j == lj) {
-                    share_arr(i,j,k) = two_source_ground_share(
-                        r_a, r_c, moist_arr(li,lj,k,SoilResistance),
-                        moist_arr(li,lj,k,VegetationFraction), q_sat,
+                    share_arr(i,j,k) = soil_under_canopy ? with_soil.ground_share
+                                                         : two_source_ground_share(
+                        r_a, r_c, moist_arr(li,lj,k,SoilResistance), f_veg, q_sat,
                         moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
                 }
             } else {

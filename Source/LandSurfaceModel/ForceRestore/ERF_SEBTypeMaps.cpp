@@ -39,6 +39,8 @@ make_seb_type_tables ()
         v.vcmax25 = p->vcmax25;
         v.slope = p->slope;
         v.t_min = p->t_min;
+        v.height = p->height;
+        v.wind_absorption = p->wind_absorption;
         v.valid = 1;
         // The rule of erf.radiation.seb_vegetation_type: urban (13), snow and ice (15),
         // barren (16), water (17) and barren tundra (20) have LAI 0 all year in the table.
