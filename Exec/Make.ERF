@@ -590,6 +590,23 @@ ifeq ($(USE_NOAHMP), TRUE)
 
   NOAHMP_HOME ?= $(ERF_HOME)/Submodules/Noah-MP
 
+  # The flag that keeps the Fortran's local arrays off static memory, for the compiler the
+  # Noah-MP sub-make uses (MPIFF): blocks may run on several host threads
+  # (erf.noahmp_host_threads).  With another compiler ERF refuses more than one thread.
+  NOAHMP_FC_VERSION := $(shell $(or $(MPIFF),mpif90) --version 2>/dev/null)
+  ifneq ($(findstring GNU Fortran,$(NOAHMP_FC_VERSION)),)
+    NOAHMP_RECURSIVE_FLAG := -frecursive
+  else ifneq ($(filter ifort ifx,$(NOAHMP_FC_VERSION)),)
+    NOAHMP_RECURSIVE_FLAG := -recursive
+  else ifneq ($(findstring nvfortran,$(NOAHMP_FC_VERSION)),)
+    NOAHMP_RECURSIVE_FLAG := -Mrecursive
+  else
+    NOAHMP_RECURSIVE_FLAG :=
+  endif
+  ifneq ($(NOAHMP_RECURSIVE_FLAG),)
+    DEFINES += -DERF_NOAHMP_RECURSIVE
+  endif
+
   VPATH_LOCATIONS   += $(NOAHMP_HOME)/drivers/erf
   INCLUDE_LOCATIONS += $(NOAHMP_HOME)/drivers/erf
   INCLUDE_LOCATIONS += $(NOAHMP_HOME)/drivers/erf/include
@@ -600,7 +617,7 @@ ifeq ($(USE_NOAHMP), TRUE)
   INCLUDE_LOCATIONS += $(ERF_LSM_NOAHMP_DIR)
 
   LIBRARY_LOCATIONS += $(NOAHMP_HOME)/drivers/erf/lib
-  LIBRARIES += -lnoahmp -lgfortran -lquadmath -lnetcdff
+  LIBRARIES += -lnoahmp -lgfortran -lquadmath -lnetcdff -pthread
 endif
 
 ERF_RAD_DIR = $(ERF_SOURCE_DIR)/Radiation
@@ -944,8 +961,20 @@ ERF_PREBUILD_TARGETS += build_noahmp
 # these flags, so changing NETCDF_INCFLAGS (e.g. by pointing PKG_CONFIG_PATH at a
 # different netCDF-Fortran) does not by itself trigger a recompile. Run
 # `make realclean`, or clean $(NOAHMP_HOME)/drivers/erf, when switching installs.
+# The one flag that is checked is NOAHMP_RECURSIVE_FLAG (above), because objects built without
+# it would give wrong results on several threads without any error: the build notes it in
+# obj/recursive_flag, and objects with no note or another one are cleaned out first.
+# It goes through the environment, with the caller's own FFLAGS_NOAHMP; the sub-make
+# appends its flags to them.
+NOAHMP_OBJ := $(NOAHMP_HOME)/drivers/erf/obj
 build_noahmp:
-	$(MAKE) -C $(NOAHMP_HOME)/drivers/erf -f Makefile all_noahmp NOAHMP_PRECISION_FLAG="$(NOAHMP_PRECISION_FLAG)" $(NOAHMP_SUBMAKE_NETCDF)
+	@if ls $(NOAHMP_OBJ)/*.o >/dev/null 2>&1 && \
+	    ! echo "flag:$(NOAHMP_RECURSIVE_FLAG)" | cmp -s - $(NOAHMP_OBJ)/recursive_flag; then \
+	    echo "Noah-MP was built with other flags: rebuilding it"; \
+	    $(MAKE) -C $(NOAHMP_HOME)/drivers/erf -f Makefile clean_noahmp || exit 1; \
+	fi; \
+	mkdir -p $(NOAHMP_OBJ) && echo "flag:$(NOAHMP_RECURSIVE_FLAG)" > $(NOAHMP_OBJ)/recursive_flag
+	FFLAGS_NOAHMP="$(FFLAGS_NOAHMP) $(NOAHMP_RECURSIVE_FLAG)" $(MAKE) -C $(NOAHMP_HOME)/drivers/erf -f Makefile all_noahmp NOAHMP_PRECISION_FLAG="$(NOAHMP_PRECISION_FLAG)" $(NOAHMP_SUBMAKE_NETCDF)
 
 # Build Noah-MP (codegen + libnoahmp.a) before any ERF object; -j ignores the
 # all prereq order, so an order-only dependency is needed to enforce it.

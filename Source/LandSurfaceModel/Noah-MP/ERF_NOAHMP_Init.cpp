@@ -22,6 +22,7 @@
 #include <AMReX_Utility.H>
 
 #include <ERF_NOAHMP.H>
+#include <ERF_NOAHMP_HostThreads.H>
 #include <ERF_NOAHMP_LevelDriver.H>
 #include <ERF_Constants.H>
 #ifdef ERF_USE_NETCDF
@@ -302,6 +303,21 @@ namelist_names_setup_file (int lev)
 } // namespace
 
 void
+NOAHMP::noahmp_abort (const char* msg)
+{
+    // The driver's own aborts pass no message: it WRITEs the reason to standard output
+    // on rank 0 first, and that line is usually lost when the job is killed. NOAHMP::Init
+    // checks the files the driver opens beforehand (noahmp_preflight); what reaches
+    // this default is a problem inside one of them, so point at the likely ones.
+    amrex::Abort((msg && *msg) ? msg :
+        "Noah-MP fatal error in the Fortran driver. Its explanation is written to "
+        "standard output on rank 0 and is usually lost when the job stops; check for a "
+        "malformed namelist.erf (every *_TIMESTEP and *_OPTION is an integer), a "
+        "NoahmpTable.TBL that does not match the land-use scheme (MMINLU), or a land "
+        "setup file missing one of the fields Noah-MP reads.");
+}
+
+void
 NOAHMP::Init (const int& lev,
               const MultiFab& cons_in,
               const Geometry& geom,
@@ -314,17 +330,11 @@ NOAHMP::Init (const int& lev,
     // Install Noah-MP's fatal-error handler once: route NoahmpIO_fatal() through
     // amrex::Abort so a fatal error propagates via MPI_Abort. See NoahmpFatal.H.
     static const bool noahmp_fatal_installed = []() {
-        // The driver's own aborts pass no message: it WRITEs the reason to standard output
-        // on rank 0 first, and that line is usually lost when the job is killed. NOAHMP::Init
-        // checks the files the driver opens beforehand (noahmp_preflight); what reaches
-        // this default is a problem inside one of them, so point at the likely ones.
         NoahmpIO_set_fatal_handler([](const char* msg){
-            amrex::Abort(msg ? msg :
-                "Noah-MP fatal error in the Fortran driver. Its explanation is written to "
-                "standard output on rank 0 and is usually lost when the job stops; check for a "
-                "malformed namelist.erf (every *_TIMESTEP and *_OPTION is an integer), a "
-                "NoahmpTable.TBL that does not match the land-use scheme (MMINLU), or a land "
-                "setup file missing one of the fields Noah-MP reads.");
+            // On a helper thread (erf.noahmp_host_threads) this does not return: the thread
+            // that started it aborts instead
+            erf_noahmp::park_failed_helper(msg);
+            noahmp_abort(msg);
         });
         return true;
     }();
