@@ -2177,6 +2177,15 @@ ERF::synchronize_with_finer (int lev)
     reflux_corr.setVal(zero);
     getAdvFluxReg(lev+1)->Reflux(reflux_corr, reflux_comp, 0, nreflux);
 
+    // (rho KE) is a prognostic variable of a level only if that level's turbulence closure carries
+    // it (use_tke, per level).  When just one of the two levels does, the register holds the flux
+    // of that level alone.  On a coarse level without it nothing advects or dissipates what the
+    // reflux adds, so it piled up in the coarse cells next to the fine level, whose ghost cells
+    // took it back in: K grew without bound there.
+    if (!(solverChoice.turbChoice[lev].use_tke && solverChoice.turbChoice[lev+1].use_tke)) {
+        reflux_corr.setVal(zero, RhoKE_comp - reflux_comp, 1);
+    }
+
     for (MFIter mfi(vars_new[lev][Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         const Array4<      Real> cons_arr = vars_new[lev][Vars::cons].array(mfi);
