@@ -1,4 +1,10 @@
 #26.12
+    -- WSM6, compressible runs only: theta got only about three quarters of the latent heating
+       and cooling, because the temperature was converted back at fixed density. It is now
+       converted at the pressure the step started from, as in WRF and ERF's other schemes.
+       Storms are stronger and rain less: on a coarse supercell the updraft at 30 min goes
+       from 28 to 44 m/s and the rain falls to a quarter. Anelastic and pseudo-incompressible
+       runs were already correct (they convert at the base-state pressure) and do not change
     -- New input erf.noahmp_host_threads (default 1): the Noah-MP blocks of an MPI rank run on
        that many CPU threads at once, which helps a GPU run, where one rank owns all the
        land and Noah-MP stays on the CPU. Results do not depend on it

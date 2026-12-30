@@ -76,18 +76,20 @@ void wsm6_copy_state_to_micro_cell (
     pres(i,j,k) = thermo.pressure_pa;
 }
 
+// theta from the temperature WSM6 returns, at the pressure the step started from, as in WRF
+// (t = th*pii before the scheme, th = t/pii after it). WSM6 heats at constant pressure
+// (dT = L dq / c_p), so getThgivenRandT, which lets the pressure rise with T at fixed rho,
+// would keep only about c_v/c_p of that heating in theta.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real wsm6_theta_from_temperature_and_pressure (
-    const amrex::Real rho,
     const amrex::Real temperature,
     const amrex::Real pressure,
-    const amrex::Real qv,
     const amrex::Real configured_rdOcp,
     const bool use_anelastic_reference_pressure) noexcept
 {
-    return use_anelastic_reference_pressure
-        ? getThgivenTandP(temperature, pressure, configured_rdOcp)
-        : getThgivenRandT(rho, temperature, RdoCp, qv);
+    const amrex::Real theta_rdOcp = use_anelastic_reference_pressure
+        ? configured_rdOcp : RdoCp;
+    return getThgivenTandP(temperature, pressure, theta_rdOcp);
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -108,8 +110,7 @@ void wsm6_copy_micro_to_state_cell (
     const int i, const int j, const int k) noexcept
 {
     const amrex::Real theta_value = wsm6_theta_from_temperature_and_pressure(
-        rho(i,j,k), tabs(i,j,k), pres(i,j,k), qv(i,j,k), rdOcp,
-        use_anelastic_reference_pressure);
+        tabs(i,j,k), pres(i,j,k), rdOcp, use_anelastic_reference_pressure);
     theta(i,j,k) = theta_value;
     states(i,j,k,RhoTheta_comp) = rho(i,j,k) * theta_value;
     states(i,j,k,RhoQ1_comp) = rho(i,j,k) * amrex::max(amrex::Real(0), qv(i,j,k));
