@@ -624,7 +624,7 @@ ERF::check_rad_level_grids (int lev, const BoxArray& ba)
 // The uncoupled case is warned once per level each time a level stops coupling, so a regrid
 // that turns another level into such a nest is reported too.
 void
-ERF::set_surface_layer_skin (int lev)
+ERF::set_surface_layer_skin (int lev, Real dt_step)
 {
     SurfaceLayer* surface_layer = m_SurfaceLayer[Orientation::zlo()].get();
     if (!surface_layer) { return; }
@@ -674,7 +674,7 @@ ERF::set_surface_layer_skin (int lev)
                                ? two_stream_rad.building_footprint(lev) : nullptr;
         leaf_columns.land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
                                ? lmask_lev[lev][0].get() : nullptr;
-        leaf_columns.dt = static_cast<Real>(dt[lev]);
+        leaf_columns.dt = dt_step;
     }
     surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev), leaf_columns),
                                      rc.seb_soil_type != 0,
@@ -3455,7 +3455,8 @@ ERF::InitData_post ()
                     double elapsed_time_since_start_low = t_new[lev] + start_time;
 #endif
                     if (static_cast<int>(ori) == Orientation::zlo()) {
-                        set_surface_layer_skin(lev);
+                        // No force-restore update follows these fluxes: Advance forms them again
+                        set_surface_layer_skin(lev, Real(0.0));
                         set_surface_layer_snow_roughness(lev);
                     }
                     m_SurfaceLayer[ori]->update_fluxes(lev, t_new[lev], elapsed_time_since_start_low,

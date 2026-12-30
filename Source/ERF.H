@@ -853,8 +853,10 @@ public:
 
     //! With erf.radiation.seb_surface_layer_uses_skin, hand the two-stream surface energy
     //! balance's skin temperature of level lev to the zlo surface layer before it
-    //! computes its fluxes
-    void set_surface_layer_skin (int lev);
+    //! computes its fluxes. dt_step is the step the force-restore update (and its canopy
+    //! water) will take with these fluxes, over which the wet leaves can give at most their
+    //! water (erf.radiation.seb_canopy_interception); 0 where no update follows: no limit.
+    void set_surface_layer_skin (int lev, amrex::Real dt_step);
 
     //! Start-up checks of the two-stream balance's coupling with the zlo surface layer:
     //! warnings for a scalar default the surface layer's flux replaces and for rotated
