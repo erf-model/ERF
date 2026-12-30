@@ -668,8 +668,10 @@ ERF::set_surface_layer_skin (int lev, Real dt_step)
     // With erf.radiation.seb_canopy_interception: the columns the canopy water step treats
     // as without leaves (the footprints and the land mask ForceRestoreLand::step is
     // handed) and the step over which the leaves can give their water.
+    // With erf.radiation.seb_snow_direct_sublimation: the same for the snow step, which
+    // holds no snow in those columns, and the step over which the snow can sublimate.
     SEBLeafColumns leaf_columns;
-    if (rc.seb_canopy_interception) {
+    if (rc.seb_canopy_interception || rc.seb_snow_direct_sublimation) {
         leaf_columns.footprint = (solverChoice.rad_type == RadiationType::TwoStream)
                                ? two_stream_rad.building_footprint(lev) : nullptr;
         leaf_columns.land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
@@ -682,7 +684,10 @@ ERF::set_surface_layer_skin (int lev, Real dt_step)
                                      force_restore_land.seb_ball_berry_resistance(lev),
                                      // With erf.radiation.seb_canopy_interception: the wet
                                      // leaves' share of the flux, which turns them on.
-                                     force_restore_land.seb_canopy_water_share(lev));
+                                     force_restore_land.seb_canopy_water_share(lev),
+                                     // With erf.radiation.seb_snow_direct_sublimation: the
+                                     // snow's share of the flux, which turns its own flux on.
+                                     force_restore_land.seb_snow_share(lev));
 }
 
 // Start-up checks of the two-stream balance's coupling with the zlo surface layer, run

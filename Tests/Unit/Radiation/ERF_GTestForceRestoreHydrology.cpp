@@ -620,4 +620,38 @@ TEST(ForceRestoreHydrology, SnowSublimationReturnsToTheSurfaceLayerAtTheBareSoil
                       ForceRestorePrecipInput{}, &snow, nullptr, nullptr, &c1);
     EXPECT_NEAR(q_s.min(0), q_east, tol);
     EXPECT_NEAR(q_s.max(0), q_east, tol);
+
+    // With the snow's own flux (erf.radiation.seb_snow_direct_sublimation) the balance took
+    // none of the sublimation from q_s: only the melt enters q_s, whatever the share field
+    // holds and with or without it, and the column still takes all of the snow's water.
+    const Real q_melt = c.advance(Real(0.2), Real(0.2) / rd);
+    ASSERT_GT(q_west - q_melt, Real(1.0e-5));
+    for (const MultiFab* field : {static_cast<const MultiFab*>(&share), static_cast<const MultiFab*>(nullptr)}) {
+        MultiFab::Copy(q_s, q_s0, 0, 0, 1, 0);
+        MultiFab::Copy(q_deep, q_deep0, 0, 0, 1, 0);
+        const auto direct = hydro.step(0, t_s, q_s, q_deep, t_deep, lh, nullptr, Real(1.0), prm,
+                                       ForceRestorePrecipInput{}, &snow, nullptr, nullptr, &c1,
+                                       field, nullptr, true);
+        EXPECT_LE(direct.max_residual, Real(100.0) * tol);
+        EXPECT_NEAR(q_s.min(0), q_melt, tol);
+        EXPECT_NEAR(q_s.max(0), q_melt, tol);
+        EXPECT_NEAR(q_deep.min(0), qd, tol);
+        EXPECT_NEAR(q_deep.max(0), qd, tol);
+    }
+    // Without C1 the balance took the whole evaporation from q_s, the snow's part included:
+    // all of the snow's water returns to it, with the input as without.
+    {
+        Real q_c1_off[2] = {Real(0.0), Real(0.0)};
+        for (int n = 0; n < 2; ++n) {
+            MultiFab::Copy(q_s, q_s0, 0, 0, 1, 0);
+            MultiFab::Copy(q_deep, q_deep0, 0, 0, 1, 0);
+            (void) hydro.step(0, t_s, q_s, q_deep, t_deep, lh, nullptr, Real(1.0), prm,
+                              ForceRestorePrecipInput{}, &snow, nullptr, nullptr, nullptr,
+                              nullptr, nullptr, n == 1);
+            EXPECT_EQ(q_s.min(0), q_s.max(0));
+            q_c1_off[n] = q_s.max(0);
+        }
+        EXPECT_EQ(q_c1_off[0], q_c1_off[1]);
+        EXPECT_NEAR(q_c1_off[0], Real(0.2) + Real(0.6) / rd, tol);
+    }
 }

@@ -54,7 +54,22 @@
  *   not below the balance's lower bound (erf.radiation.seb_prognostic_t_min_k). It comes
  *   before the melt, which then acts on the temperature the sublimation leaves. The latent
  *   heat flux the atmosphere and the plotfile see (seb_lh) stays L_v E. With a vegetation
- *   type the latent heat flux uses the canopy's resistance over the snow too.
+ *   type the latent heat flux uses the canopy's resistance over the snow too, unless
+ *   erf.radiation.seb_snow_direct_sublimation is set (next item).
+ * - Sublimation of the snow's own (erf.radiation.seb_snow_direct_sublimation). DRM95 Fig. 1
+ *   divides the column into bare soil, vegetation and snow, and the text gives no equation
+ *   for the snow's flux. With the input the snow-covered part p_n of the column is a surface
+ *   of ice in contact with the air, which gives vapor at the potential rate:
+ *     E_n = rho p_n (q_sat(T_s) - q_a) / r_a,
+ *   with r_a the aerodynamic resistance, at most the snow there is over the step. No canopy
+ *   resistance and no soil resistance or soil-water factor act on it; the soil and the
+ *   canopy act on the rest of the column, 1 - p_n (force_restore_snow_areas;
+ *   erf_surface_moisture::snow_flux forms the flux in the surface layer, which hands back
+ *   E_n as a share of the step's vapor flux). The snow step takes this E_n in place of
+ *   p_ng E. p_n = p_ng; with erf.radiation.seb_snow_canopy_masking the snow lies on the part
+ *   of the column the canopy leaves open, p_n = (1 - veg) p_ng with veg the apparent
+ *   vegetation fraction of DRM95 Eq. 21, as in the albedo of Eq. 22. A downward flux (frost)
+ *   forms on the snow at the potential rate; its water still goes to the soil.
  * - Melt (DRM95 Eq. 12). The balance gives a first estimate T_s* of the surface temperature.
  *   Where snow lies and T_s* > T_00 = 273.16 K,
  *     F_n dt = (T_s* - T_00) / (C_t L_f),
@@ -157,7 +172,8 @@
  *   Without vegetation (veg = 0) this is the melt above.
  *
  * Not here: the evaporation with the apparent vegetation fraction (the canopy's latent
- * heat flux uses veg_0), and the canopy factor of the soil ice (Boone et al. 2000;
+ * heat flux uses veg_0; with erf.radiation.seb_snow_direct_sublimation it uses the apparent
+ * one, force_restore_snow_areas), and the canopy factor of the soil ice (Boone et al. 2000;
  * ERF_ForceRestoreSoilIce.H), which also uses veg_0. The ageing of Eqs. 18-19 is
  * conditioned on the surface temperature at the end of the step, T_s+, as in DRM95.
  *
@@ -222,6 +238,9 @@ struct ForceRestoreSnowParams
     amrex::Real tau       = amrex::Real(86400.0); ///< Restore period of the balance [s] (seb_restore_timescale_s)
     // DRM95 Eqs. 20-23 (seb_snow_canopy_masking; needs ageing).
     bool        canopy_masking = false;          ///< The canopy masks the snow; melt at T_n (seb_snow_canopy_masking)
+    /// The step is handed the snow's own sublimation E_n, not the column's evaporation
+    /// (seb_snow_direct_sublimation)
+    bool        direct_sublimation = false;
 };
 
 /**
@@ -356,6 +375,65 @@ amrex::Real force_restore_snow_vegetation (amrex::Real veg, amrex::Real w_n, amr
 }
 
 /**
+ * @brief The parts of a column for the vapor flux with erf.radiation.seb_snow_direct_sublimation.
+ */
+struct ForceRestoreSnowAreas
+{
+    amrex::Real snow = amrex::Real(0.0);           ///< Snow-covered fraction p_n of the column [-]
+    amrex::Real veg_snow_free = amrex::Real(0.0);  ///< Vegetated fraction of the rest of the column [-]
+};
+
+/**
+ * @brief The snow-covered fraction of a column and the vegetated fraction of the rest
+ *        (DRM95 Fig. 1), for the vapor flux of erf.radiation.seb_snow_direct_sublimation.
+ *
+ * Without prm.canopy_masking the snow covers the ground and the canopy alike (DRM95 Eq. 8):
+ * the parts are bare soil (1 - veg_0)(1 - p_ng), vegetation veg_0 (1 - p_ng) and snow p_ng,
+ * so the rest of the column keeps the vegetated fraction veg_0. With prm.canopy_masking
+ * the parts are those of the albedo of DRM95 Eq. 22: bare soil (1 - veg)(1 - p_ng), snow
+ * (1 - veg) p_ng and vegetation veg, with veg the apparent fraction of Eq. 21
+ * (force_restore_snow_vegetation), so the rest of the column has the vegetated fraction
+ * veg / (1 - (1 - veg) p_ng). The three parts add up to 1 in both cases.
+ *
+ * @param[in] veg   snow-free vegetation fraction veg_0 of the column [-]
+ * @param[in] w_n   snow water equivalent [kg/m^2]
+ * @param[in] rho_n snow density [kg/m^3]; used only with prm.canopy_masking
+ * @param[in] z0    roughness length of the vegetation [m]; used only with prm.canopy_masking
+ * @param[in] prm   parameters
+ * @return the two fractions, each in [0, 1]; without snow, 0 and veg_0
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+ForceRestoreSnowAreas
+force_restore_snow_areas (amrex::Real veg, amrex::Real w_n, amrex::Real rho_n, amrex::Real z0,
+                          const ForceRestoreSnowParams& prm) noexcept
+{
+    const amrex::Real veg_0 = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), veg));
+    const amrex::Real p_ng = force_restore_snow_fraction(w_n, prm.w_crn);
+    if (!prm.canopy_masking) { return {p_ng, veg_0}; }
+    const amrex::Real veg_a = force_restore_snow_vegetation(veg_0, w_n, rho_n, z0, prm);
+    const amrex::Real snow = (amrex::Real(1.0) - veg_a) * p_ng;
+    const amrex::Real open = amrex::Real(1.0) - snow;
+    return {snow, (open > amrex::Real(0.0)) ? amrex::min(amrex::Real(1.0), veg_a / open)
+                                            : amrex::Real(0.0)};
+}
+
+/**
+ * @brief The sublimation rate E_n [kg/m^2/s] a snow step takes from the snow.
+ *
+ * @param[in] e    with prm.direct_sublimation the snow's own vapor flux, as the surface
+ *                 layer formed it; otherwise the evaporation of the column, of which the
+ *                 snow gives the part p_ng. Positive upward, >= 0
+ * @param[in] p_ng snow cover fraction of DRM95 Eq. (7) at the start of the step
+ * @param[in] prm  parameters
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_snow_sublimation_rate (amrex::Real e, amrex::Real p_ng,
+                                                 const ForceRestoreSnowParams& prm) noexcept
+{
+    return prm.direct_sublimation ? e : p_ng * e;
+}
+
+/**
  * @brief Surface albedo with snow under a canopy that masks it, DRM95 Eq. (22).
  *
  * @param[in] alb_g snow-free albedo alpha_g of the bare ground [-]
@@ -476,6 +554,19 @@ amrex::Real force_restore_snow_surface_heat_capacity (amrex::Real w_n, amrex::Re
 /// force_restore_snow_step_limit() takes: the emitted longwave (about 5) and a strong
 /// turbulent exchange.
 constexpr amrex::Real force_restore_snow_step_limit_lambda = amrex::Real(100.0);
+/// What the snow's own vapor flux (erf.radiation.seb_snow_direct_sublimation) adds to it: the
+/// flux is explicit in T_s through q_sat(T_s) and takes L_v + L_f, so it adds
+/// rho (L_v + L_f) p_n (dq_sat/dT) / r_a, about 100 W/m^2/K at 273.16 K under full cover with
+/// an aerodynamic resistance of 10 s/m (rho = 1.2 kg/m^3, dq_sat/dT = 2.8e-4 1/K).
+constexpr amrex::Real force_restore_snow_step_limit_lambda_sublimation = amrex::Real(100.0);
+
+/// lambda of force_restore_snow_step_limit() [W/m^2/K] for @p prm.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real force_restore_snow_step_lambda (const ForceRestoreSnowParams& prm) noexcept
+{
+    return force_restore_snow_step_limit_lambda +
+           (prm.direct_sublimation ? force_restore_snow_step_limit_lambda_sublimation : amrex::Real(0.0));
+}
 
 /**
  * @brief The step above which the explicit balance can oscillate under new snow [s].
@@ -483,15 +574,16 @@ constexpr amrex::Real force_restore_snow_step_limit_lambda = amrex::Real(100.0);
  * The balance advances T_s with the gain 1 - dt (lambda / C + 2 pi / tau), lambda the change
  * of the net surface heating per kelvin of T_s. T_s oscillates for dt above
  * 1 / (lambda / C + 2 pi / tau) and grows for twice that. This is that step for
- * lambda = force_restore_snow_step_limit_lambda and the smaller of C_s and the heat capacity
- * of new snow, 1 / C_n at rho_min: 65 s for the defaults (197 s for C_s = 2e4 alone). An
- * estimate for a warning, not a bound the code enforces.
+ * lambda = force_restore_snow_step_lambda(prm) and the smaller of C_s and the heat capacity
+ * of new snow, 1 / C_n at rho_min: 65 s for the defaults (197 s for C_s = 2e4 alone), and
+ * 32 s with erf.radiation.seb_snow_direct_sublimation. An estimate for a warning, not a bound
+ * the code enforces.
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real force_restore_snow_step_limit (const ForceRestoreSnowParams& prm) noexcept
 {
     const amrex::Real c = amrex::min(prm.c_s, force_restore_snow_thermal_inertia(prm.rho_min, prm.tau));
-    return amrex::Real(1.0) / (force_restore_snow_step_limit_lambda / c
+    return amrex::Real(1.0) / (force_restore_snow_step_lambda(prm) / c
                                + amrex::Real(2.0) * amrex::Real(3.14159265358979323846) / prm.tau);
 }
 
@@ -578,7 +670,8 @@ amrex::Real force_restore_snow_roughness (amrex::Real z0, amrex::Real w_n,
  *                    estimate was) and at most prm.t_max. The estimate of a snow-covered column
  *                    comes in without the upper bound, so the heat above it melts snow first.
  * @param[in]     p_n frozen precipitation [kg/m^2/s]
- * @param[in]     e   evaporation LE / L_v [kg/m^2/s], positive upward
+ * @param[in]     e   evaporation LE / L_v [kg/m^2/s], positive upward; with
+ *                    prm.direct_sublimation the snow's own part of it, E_n
  * @param[in]     dt  the step [s]
  * @param[in]     prm parameters
  * @return the snow taken in, sublimated and melted, and the cooling by the sublimation
@@ -608,7 +701,8 @@ force_restore_snow_step (amrex::Real& w_n, amrex::Real& t_s, amrex::Real p_n, am
     // corrupt state, which the caller refuses after the step) gives none.
     // amrex::max takes references: a namespace-scope constant passed to it is odr-used, which
     // CUDA refuses in device code, so the constants are passed as temporaries here and below.
-    w_new = w_n - amrex::min(p_ng * e * dt, amrex::max(w_n, amrex::Real(0.0)));
+    w_new = w_n - amrex::min(force_restore_snow_sublimation_rate(e, p_ng, prm) * dt,
+                             amrex::max(w_n, amrex::Real(0.0)));
     out.sublimation = w_n - w_new;
     w_n = w_new;
 
@@ -663,7 +757,8 @@ force_restore_snow_step (amrex::Real& w_n, amrex::Real& t_s, amrex::Real p_n, am
  *                    left.
  * @param[in,out] age density, albedo and snowfall since the last refresh
  * @param[in]     p_n frozen precipitation [kg/m^2/s]
- * @param[in]     e   evaporation LE / L_v [kg/m^2/s], positive upward
+ * @param[in]     e   evaporation LE / L_v [kg/m^2/s], positive upward; with
+ *                    prm.direct_sublimation the snow's own part of it, E_n
  * @param[in]     veg snow-free vegetation fraction of the column [-]
  * @param[in]     dt  the step [s]
  * @param[in]     prm parameters
@@ -727,7 +822,8 @@ force_restore_snow_step_ageing (amrex::Real& w_n, amrex::Real& t_s, ForceRestore
     w_n = w_new;
 
     // Sublimation from the covered fraction: DRM95 Eq. (6), second term.
-    w_new = w_n - amrex::min(p_ng * e * dt, amrex::max(w_n, amrex::Real(0.0)));
+    w_new = w_n - amrex::min(force_restore_snow_sublimation_rate(e, p_ng, prm) * dt,
+                             amrex::max(w_n, amrex::Real(0.0)));
     out.sublimation = w_n - w_new;
     w_n = w_new;
 

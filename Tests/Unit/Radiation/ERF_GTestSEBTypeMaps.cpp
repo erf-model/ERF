@@ -1,5 +1,6 @@
 #include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include <AMReX.H>
@@ -333,6 +334,127 @@ TEST(SEBTypeMaps, WetLeafFractionMarksColumnsWithoutLeaves)
     const MultiFab off = moisture_field(rad, nullptr, &veg, &mask);
     EXPECT_EQ(off.max(WetLeafFraction), Real(0.0));
     EXPECT_EQ(off.min(WetLeafFraction), Real(0.0));
+}
+
+// Motivation: with the snow's own vapor flux (erf.radiation.seb_snow_direct_sublimation) the
+// moisture field hands the surface layer the snow-covered part of each column, the vegetated
+// fraction of the rest and the snow there is over the step. A building footprint and a water
+// column hold no snow (ForceRestoreSnow::step drops any flux there), so they must carry no
+// snow-covered part; without the input the three components must leave every column as it
+// was.
+TEST(SEBTypeMaps, SnowCoveredPartAndTheVegetatedFractionOfTheRest)
+{
+    using namespace erf_surface_moisture;
+    const Level L{};
+    // Grassland, barren, grassland, grassland.
+    const iMultiFab veg = column_field(L, {10, 16, 10, 10});
+    RadChoice rad = moisture_balance(8, 10);
+    rad.seb_snow_enable = true;
+    rad.seb_snow_initial_swe_kg_m2 = Real(30.0);
+    ASSERT_EQ(rad.seb_snow_critical_swe_kg_m2, Real(10.0));
+    const Real veg_0 = rad.seb_vegetation_fraction;
+    ASSERT_GT(veg_0, Real(0.0));
+    ASSERT_LT(veg_0, Real(1.0));
+
+    // Without the input: no snow-covered part, the column's own fraction, no limit.
+    {
+        const MultiFab off = moisture_field(rad, nullptr, &veg);
+        EXPECT_EQ(off.max(SnowFraction), Real(0.0));
+        EXPECT_EQ(off.min(SnowFraction), Real(0.0));
+        EXPECT_EQ(value_at(off, 0, SnowFreeVegetationFraction), value_at(off, 0, VegetationFraction));
+        EXPECT_EQ(value_at(off, 1, SnowFreeVegetationFraction), Real(0.0));
+        EXPECT_EQ(off.min(SnowWaterRate), no_snow_limit);
+        EXPECT_EQ(off.max(SnowWaterRate), no_snow_limit);
+    }
+
+    rad.seb_snow_direct_sublimation = true;
+    // p_ng = 30 / (30 + 10) on vegetation and bare soil alike (DRM95 Eq. 7).
+    {
+        const MultiFab m = moisture_field(rad, nullptr, &veg);
+        for (int ic = 0; ic < 4; ++ic) {
+            EXPECT_NEAR(value_at(m, ic, SnowFraction), Real(0.75), Real(1.0e-6)) << ic;
+        }
+        EXPECT_NEAR(value_at(m, 0, SnowFreeVegetationFraction), veg_0, Real(1.0e-6));
+        EXPECT_EQ(value_at(m, 1, SnowFreeVegetationFraction), Real(0.0));   // barren
+        // The other components are those of the run without the input.
+        RadChoice plain = rad;
+        plain.seb_snow_direct_sublimation = false;
+        const MultiFab ref = moisture_field(plain, nullptr, &veg);
+        for (int comp = 0; comp < static_cast<int>(SnowFraction); ++comp) {
+            for (int ic = 0; ic < 4; ++ic) {
+                EXPECT_EQ(value_at(m, ic, comp), value_at(ref, ic, comp)) << comp << " " << ic;
+            }
+        }
+        // Without a step the sublimation has no limit.
+        EXPECT_EQ(m.min(SnowWaterRate), no_snow_limit);
+        EXPECT_EQ(m.max(SnowWaterRate), no_snow_limit);
+    }
+
+    // A building footprint and a water column of the balance's mask hold no snow; with a
+    // step the other columns carry W_n / dt = 30 / 20.
+    {
+        MultiFab foot(L.ba2d, L.dm, 1, 0);
+        foot.setVal(Real(0.0));
+        foot.setVal(Real(1.0), Box(IntVect(0, 0, 0), IntVect(0, 0, 0)), 0, 1);
+        const iMultiFab balance_mask = column_field(L, {1, 1, 1, 0});
+        SEBLeafColumns cols;
+        cols.footprint = &foot;
+        cols.land_mask = &balance_mask;
+        cols.dt = Real(20.0);
+        const MultiFab m = moisture_field(rad, nullptr, &veg, nullptr, cols);
+        EXPECT_EQ(value_at(m, 0, SnowFraction), Real(0.0)) << "footprint";
+        EXPECT_NEAR(value_at(m, 0, SnowFreeVegetationFraction), veg_0, Real(1.0e-6));
+        EXPECT_EQ(value_at(m, 0, SnowWaterRate), no_snow_limit);
+        EXPECT_NEAR(value_at(m, 1, SnowFraction), Real(0.75), Real(1.0e-6));
+        EXPECT_NEAR(value_at(m, 1, SnowWaterRate), Real(1.5), Real(1.0e-6));
+        EXPECT_NEAR(value_at(m, 2, SnowWaterRate), Real(1.5), Real(1.0e-6));
+        EXPECT_EQ(value_at(m, 3, SnowFraction), Real(0.0)) << "water";
+        EXPECT_EQ(value_at(m, 3, SnowWaterRate), no_snow_limit);
+        // A step that is not usable: no limit.
+        cols.dt = std::numeric_limits<Real>::quiet_NaN();
+        EXPECT_EQ(value_at(moisture_field(rad, nullptr, &veg, nullptr, cols), 1, SnowWaterRate),
+                  no_snow_limit);
+    }
+
+    // No snow: no snow-covered part, and a limit of zero over a step.
+    {
+        RadChoice bare = rad;
+        bare.seb_snow_initial_swe_kg_m2 = Real(0.0);
+        SEBLeafColumns cols;
+        cols.dt = Real(20.0);
+        const MultiFab m = moisture_field(bare, nullptr, &veg, nullptr, cols);
+        EXPECT_EQ(m.max(SnowFraction), Real(0.0));
+        EXPECT_EQ(m.max(SnowWaterRate), Real(0.0));
+        EXPECT_NEAR(value_at(m, 0, SnowFreeVegetationFraction), veg_0, Real(1.0e-6));
+    }
+
+    // With the canopy masking (DRM95 Eqs. 20-22): h_n = W_n / rho_n, p_nv = h_n / (h_n + 5 z0),
+    // veg = veg_0 (1 - p_nv); the snow covers (1 - veg) p_ng and the rest has the
+    // vegetated fraction veg / (1 - (1 - veg) p_ng).
+    {
+        RadChoice mask = rad;
+        mask.seb_snow_ageing_enable = true;
+        mask.seb_snow_canopy_masking = true;
+        mask.seb_snow_initial_swe_kg_m2 = Real(3.0);
+        mask.seb_snow_initial_density_kg_m3 = Real(150.0);
+        const MultiFab m = moisture_field(mask, nullptr, &veg);
+        const Real z0 = value_at(m, 0, VegetationRoughness);
+        ASSERT_GT(z0, Real(0.0));
+        const Real h_n = Real(3.0) / Real(150.0);
+        const Real p_nv = h_n / (h_n + Real(5.0) * z0);
+        ASSERT_LT(p_nv, Real(1.0));
+        ASSERT_GT(p_nv, Real(0.01));
+        const Real veg_a = veg_0 * (Real(1.0) - p_nv);
+        const Real p_ng = Real(3.0) / Real(13.0);
+        const Real snow = (Real(1.0) - veg_a) * p_ng;
+        EXPECT_NEAR(value_at(m, 0, SnowFraction), snow, Real(1.0e-6));
+        EXPECT_NEAR(value_at(m, 0, SnowFreeVegetationFraction), veg_a / (Real(1.0) - snow), Real(1.0e-6));
+        // The masked fraction differs from p_ng by far more than the tolerance.
+        EXPECT_LT(value_at(m, 0, SnowFraction), p_ng - Real(0.01));
+        // Barren: nothing to mask.
+        EXPECT_NEAR(value_at(m, 1, SnowFraction), p_ng, Real(1.0e-6));
+        EXPECT_EQ(value_at(m, 1, SnowFreeVegetationFraction), Real(0.0));
+    }
 }
 
 // With Ball-Berry the field carries the leaf's parameters of each column's category, and no

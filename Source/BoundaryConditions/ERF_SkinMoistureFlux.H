@@ -54,12 +54,72 @@ struct Sources
     /**
      * Surface mixing ratio, the soil's share of the flux and the canopy resistance.
      *
+     * With snow_fraction > 0 (erf.radiation.seb_snow_direct_sublimation) the snow-covered
+     * part p_n of the column gives its own flux (erf_surface_moisture::snow_flux) and the
+     * rest of the column, 1 - p_n, the flux of the sources without snow:
+     *
+     *   q_surf = q_air + (1 - p_n) (q_sf - q_air) + r_a E_n / rho,
+     *
+     * with q_sf the surface mixing ratio of snow_free_surface. The soil's share is then its
+     * share of the sum, the snow's included.
+     *
      * @param[in] r_a    aerodynamic resistance [s/m]
      * @param[in] u_star friction velocity [m/s]
      */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     erf_canopy_air::Surface
     surface (const amrex::Real r_a, const amrex::Real u_star) const
+    {
+        using namespace erf_surface_moisture;
+        using amrex::Real;
+        if (!(snow_fraction > Real(0.0))) { return snow_free_surface(r_a, u_star, q_surf_before); }
+        const Real p_n = amrex::min(Real(1.0), snow_fraction);
+        const Real open = Real(1.0) - p_n;
+        const Real snow = snow_flux(r_a, p_n, q_sat, q_air, snow_limit);
+        // The step before left the mixing ratio of the whole column; the search of the
+        // canopy air starts from that of its snow-free part.
+        const Real q_before = (open > Real(0.0))
+                            ? q_air + (q_surf_before - q_air - r_a * snow) / open : q_air;
+        erf_canopy_air::Surface s = snow_free_surface(r_a, u_star, q_before);
+        // The fluxes of the snow-free part, each over the air's density, on the whole column
+        const Real rest = open * (s.q_surf - q_air) / r_a;
+        const Real ground = s.ground_share * rest;
+        s.q_surf = q_air + r_a * (rest + snow);
+        s.ground_share = ground_share_of_fluxes(ground, (rest - ground) + snow);
+        // RadChoice stops the snow layer with the water on the leaves: wet_share stays 0
+        s.snow_share = ground_share_of_fluxes(snow, rest);
+        s.snow_remainder = remainder_of_fluxes(snow, rest);
+        return s;
+    }
+
+    /**
+     * The snow's share of the flux of a surface mixing ratio that was not formed by
+     * surface() (a mixture of two of its results): set from the snow's flux at @p r_a.
+     */
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void
+    set_snow_share (erf_canopy_air::Surface& s, const amrex::Real r_a) const
+    {
+        using namespace erf_surface_moisture;
+        if (!(snow_fraction > amrex::Real(0.0))) { return; }
+        const amrex::Real p_n = amrex::min(amrex::Real(1.0), snow_fraction);
+        const amrex::Real snow = snow_flux(r_a, p_n, q_sat, q_air, snow_limit);
+        const amrex::Real rest = (s.q_surf - q_air) / r_a - snow;
+        s.snow_share = ground_share_of_fluxes(snow, rest);
+        s.snow_remainder = remainder_of_fluxes(snow, rest);
+    }
+
+    /**
+     * The sources of a column without snow, or of the snow-free part of one.
+     *
+     * @param[in] r_a      aerodynamic resistance [s/m]
+     * @param[in] u_star   friction velocity [m/s]
+     * @param[in] q_before surface mixing ratio of the step before [kg/kg]
+     */
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    erf_canopy_air::Surface
+    snow_free_surface (const amrex::Real r_a, const amrex::Real u_star,
+                       const amrex::Real q_before) const
     {
         using namespace erf_surface_moisture;
         if (f_veg > amrex::Real(0.0) && r_u_ustar > amrex::Real(0.0)) {
@@ -69,10 +129,10 @@ struct Sources
             const amrex::Real r_u = r_u_ustar / u_star;
             return use_ball_berry
                 ? erf_canopy_air::surface_with_soil_under_canopy(
-                      r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air, q_surf_before,
+                      r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air, q_before,
                       erf_canopy_air::BallBerryCanopy{leaf, leaf_area_index, q_sat, RdoRv})
                 : erf_canopy_air::surface_with_soil_under_canopy(
-                      r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air, q_surf_before,
+                      r_a, r_u, r_soil, f_veg, q_sat, rh_ground, q_air, q_before,
                       erf_canopy_air::JarvisCanopy{r_c_without_vpd, hs, q_sat});
         }
         // Without soil under the leaves the canopy resistance does not depend on r_a
@@ -94,6 +154,11 @@ struct Sources
     amrex::Real wet_leaves = erf_surface_moisture::no_wet_leaves;
     /// Largest upward flux of the wet leaves [kg/kg m/s], or no_wet_leaf_limit: no limit
     amrex::Real wet_limit = erf_surface_moisture::no_wet_leaf_limit;
+    /// Snow-covered fraction of the column with a flux of its own, or 0: none
+    /// (erf.radiation.seb_snow_direct_sublimation); f_veg is then that of the rest
+    amrex::Real snow_fraction = amrex::Real(0.0);
+    /// Largest upward flux of the snow [kg/kg m/s], or no_snow_limit: no limit
+    amrex::Real snow_limit = erf_surface_moisture::no_snow_limit;
 
     amrex::Real r_c_alone = erf_surface_moisture::no_flux_resistance; ///< set_canopy_resistance
 
@@ -255,6 +320,8 @@ weighted_surface (const erf_canopy_air::Surface& a, const erf_canopy_air::Surfac
     const Real v = Real(1.0) - w;
     const Real E_a = a.q_surf - q_air;
     const Real E_b = b.q_surf - q_air;
+    // What is not the soil's: the leaves' flux and, on a column with snow
+    // (Sources::surface), the snow's with it; r_c is held between the two either way
     const Real leaves_a = (Real(1.0) - a.ground_share) * E_a;
     const Real leaves_b = (Real(1.0) - b.ground_share) * E_b;
     const Real leaves = v * leaves_a + w * leaves_b;
@@ -302,11 +369,15 @@ surface_at (const Residual& resid, const Point& p, const amrex::Real tol)
         erf_canopy_air::Surface s = p.surface;
         s.q_surf = amrex::max(amrex::min(q_air, resid.sources.rh_ground * q_sat),
                               amrex::min(amrex::max(q_air, q_sat), q_kernel));
+        resid.sources.set_snow_share(s, transfer_at(resid.sfuns, resid.C, resid.wind, p.zeta).r_a);
         return s;
     }
     const Real w = (q_kernel - a.surface.q_surf) / dq;
-    return weighted_surface(a.surface, b.surface,
-                            amrex::max(Real(0.0), amrex::min(Real(1.0), w)), resid.air.q_air);
+    erf_canopy_air::Surface s = weighted_surface(
+        a.surface, b.surface, amrex::max(Real(0.0), amrex::min(Real(1.0), w)), resid.air.q_air);
+    // The snow's flux is the same in the two solutions; its share is that of the mixture's
+    resid.sources.set_snow_share(s, transfer_at(resid.sfuns, resid.C, resid.wind, p.zeta).r_a);
+    return s;
 }
 
 /** Result of solve: the surface mixing ratio with its pieces, and the flux state it goes with. */

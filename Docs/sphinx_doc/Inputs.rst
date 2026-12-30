@@ -6699,7 +6699,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | takes it with seb_deep_prognostic_enable, and no reservoir |                    |                  |
 |                                                    | without it), whose water is bounded by the column's        |                    |                  |
 |                                                    | porosity. The snow's sublimation returns to the surface    |                    |                  |
-|                                                    | layer at the soil's share (taken in [0, 1]) and, with      |                    |                  |
+|                                                    | layer at the soil's share (taken in [0, 1]; not at all     |                    |                  |
+|                                                    | with seb_snow_direct_sublimation) and, with                |                    |                  |
 |                                                    | seb_deep_prognostic_enable, to the deep reservoir in full. |                    |                  |
 |                                                    | With seb_soil_type_from_file and rain,                     |                    |                  |
 |                                                    | seb_prognostic_q_max must be at or above the porosity of   |                    |                  |
@@ -6815,7 +6816,8 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | above it melts snow first. With seb_vegetation_type the    |                    |                  |
 |                                                    | snow covers the canopy as it covers the ground: one cover  |                    |                  |
 |                                                    | fraction, one snow-free albedo, and the canopy resistance  |                    |                  |
-|                                                    | stays in the latent heat flux over snow.                   |                    |                  |
+|                                                    | stays in the latent heat flux over snow (unless            |                    |                  |
+|                                                    | seb_snow_direct_sublimation is set).                       |                    |                  |
 |                                                    | Checkpointed. Needs seb_prognostic_enable,                 |                    |                  |
 |                                                    | seb_use_radiation_fluxes and seb_precipitation_source =    |                    |                  |
 |                                                    | microphysics, no surface_albedo_sw_diffuse, no land-       |                    |                  |
@@ -6926,12 +6928,33 @@ atmospheric cell), ``start_datetime`` and the
 |                                                    | the surface, the albedo (one snow-free albedo for ground   |                    |                  |
 |                                                    | and canopy) and the snow temperature (1 - veg) T_s + veg   |                    |                  |
 |                                                    | T_deep of the melt. The evaporation and the soil ice keep  |                    |                  |
-|                                                    | the snow-free vegetation fraction. true needs              |                    |                  |
+|                                                    | the snow-free vegetation fraction (the evaporation takes   |                    |                  |
+|                                                    | the apparent one with seb_snow_direct_sublimation). true   |                    |                  |
+|                                                    | needs                                                      |                    |                  |
 |                                                    | seb_snow_ageing_enable, seb_deep_prognostic_enable (T_deep |                    |                  |
 |                                                    | evolves) and seb_vegetation_type; giving it without        |                    |                  |
 |                                                    | seb_snow_enable or seb_snow_ageing_enable, even as false,  |                    |                  |
 |                                                    | stops at start-up. false: the snow covers the canopy as it |                    |                  |
 |                                                    | covers the ground, results unchanged                       |                    |                  |
++----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
+| **erf.radiation.seb_snow_direct_sublimation**      | The snow-covered part of each column sublimates at the     | Boolean            | false            |
+|                                                    | potential rate, rho p_n (q_sat(T_s) - q_air) / r_a,        |                    |                  |
+|                                                    | through the aerodynamic resistance alone: no canopy        |                    |                  |
+|                                                    | resistance, no soil resistance and no soil-water factor    |                    |                  |
+|                                                    | act on it. They act on the rest of the column, 1 - p_n.    |                    |                  |
+|                                                    | p_n is the cover fraction of Douville et al. (1995),       |                    |                  |
+|                                                    | Eq. 7; with seb_snow_canopy_masking it is (1 - veg) times  |                    |                  |
+|                                                    | that fraction, veg the apparent vegetation fraction of     |                    |                  |
+|                                                    | their Eq. 21. An upward flux takes at most the snow there  |                    |                  |
+|                                                    | is over the step; frost forms at the potential rate and    |                    |                  |
+|                                                    | its water goes to the soil. The surface layer hands the    |                    |                  |
+|                                                    | snow's flux to the snow step, which takes it in place of   |                    |                  |
+|                                                    | the cover fraction times the column's evaporation. true    |                    |                  |
+|                                                    | needs seb_snow_enable, seb_surface_layer_uses_moisture     |                    |                  |
+|                                                    | and seb_soil_type; giving it without seb_snow_enable,      |                    |                  |
+|                                                    | even as false, stops at start-up. false: the snow          |                    |                  |
+|                                                    | sublimates at the cover fraction times the column's        |                    |                  |
+|                                                    | evaporation, results unchanged                             |                    |                  |
 +----------------------------------------------------+------------------------------------------------------------+--------------------+------------------+
 | **erf.radiation.seb_soil_freezing_enable**         | Water of the force-restore soil freezes and melts, after   | Boolean            | false            |
 |                                                    | Boone et al. (2000), Sec. 3a: an ice content in the        |                    |                  |

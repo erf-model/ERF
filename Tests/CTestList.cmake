@@ -965,6 +965,44 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log;${CURRENT_TEST_BINARY_DIR}/ageing/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/ageing_veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/fcompare.log")
 endfunction(add_test_two_stream_seb_snow)
 
+# The snow's own vapor flux of the force-restore surface
+# (erf.radiation.seb_snow_direct_sublimation, ERF_ForceRestoreSnow.H, ERF_SkinMoistureFlux.H)
+# on the TwoStream_SEBSnowSublimation deck, a snowpack on a closed canopy over a soil at its
+# wilting point: the snow takes the whole vapor flux where the form without the input gives
+# none (the old against the new), at most the snow there is over a step; frost forms on it
+# and goes to the soil; with a moist soil the soil column loses the flux less the snow's
+# part; with the canopy masking the snow lies on the open part; across a restart (fcompare)
+# and on two levels (Tests/RunTwoStreamSEBSnowSublimation.cmake,
+# Tests/test_files/TwoStream_SEBSnowSublimation/check_two_stream_seb_snow_sublimation.py).
+function(add_test_two_stream_seb_snow_sublimation TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSnowSublimation")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSnowSublimation.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_SEB_SNOW_SUBLIMATION_CHECKER}"
+        "-DSTEPS=10"
+        "-DDT=1.0"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSnowSublimation.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/direct/simulation.log;${CURRENT_TEST_BINARY_DIR}/old/simulation.log;${CURRENT_TEST_BINARY_DIR}/limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/frost/simulation.log;${CURRENT_TEST_BINARY_DIR}/frost_old/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/masking/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_snow_sublimation)
+
 # The water on the leaves of the force-restore surface (erf.radiation.seb_canopy_interception,
 # ERF_ForceRestoreCanopyWater.H; Noilhan and Planton 1989, Sec. 5) on the
 # TwoStream_SEBCanopyWater deck: with dry leaves and no rain the answers are those without
@@ -4883,6 +4921,10 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
+    # The snow-covered part of a column sublimating at the potential rate: against the form
+    # without the input, the limit of the snow there is, frost, a moist soil, the canopy
+    # masking, across a restart and on two levels.
+    add_test_two_stream_seb_snow_sublimation(TwoStream_SEBSnowSublimation)
     # The water on the leaves: interception of rain, dew, evaporation from wet leaves and
     # drip, across a restart and on two levels.
     add_test_two_stream_seb_canopy_water(TwoStream_SEBCanopyWater)
@@ -5382,6 +5424,23 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSurfaceLayerFluxes.i
                  "seb_snow_enable needs erf.radiation.seb_precipitation_source"
                  "erf.radiation.seb_snow_enable=true")
+  # The snow's own vapor flux: given without the snow layer (even as false), and without
+  # the surface moisture of the balance or a soil category in the surface layer.
+  add_test_abort(TwoStream_SEBSnowAbortDirectSublimationUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_snow_direct_sublimation is used only with"
+                 "erf.radiation.seb_snow_direct_sublimation=false")
+  add_test_abort(TwoStream_SEBSnowAbortDirectSublimationNeedsMoisture
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_direct_sublimation = true needs erf.radiation.seb_surface_layer_uses_moisture"
+                 "erf.radiation.seb_snow_direct_sublimation=true")
+  add_test_abort(TwoStream_SEBSnowAbortDirectSublimationNeedsSoilType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_direct_sublimation = true needs erf.radiation.seb_soil_type"
+                 "erf.radiation.seb_snow_direct_sublimation=true erf.radiation.seb_surface_layer_uses_skin=true erf.radiation.seb_surface_layer_uses_moisture=true")
   add_test_abort(TwoStream_SEBSnowAbortNeedsRadiationFluxes
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
                  TwoStream_SEBSnow.i

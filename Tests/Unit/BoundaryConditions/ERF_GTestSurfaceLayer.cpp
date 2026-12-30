@@ -1449,6 +1449,204 @@ TEST(SurfaceLayer, WetLeavesEnterTheSurfaceMixingRatio)
     EXPECT_EQ(leaves.max(0), Real(0.0));
 }
 
+// Motivation: with erf.radiation.seb_snow_direct_sublimation the snow-covered part of a
+// column must give vapor at the potential rate, through the aerodynamic resistance alone:
+// a closed canopy over a dry soil then still sublimates its snow. The soil and the canopy
+// act on the rest of the column, with the vegetated fraction of that rest, and the surface
+// layer writes back the snow's part of the flux. Without the snow's share field the snow
+// components of the moisture field must not be read.
+TEST(SurfaceLayer, SnowGivesItsOwnFluxAtThePotentialRate)
+{
+    using namespace erf_surface_moisture;
+    const std::string prefix = "unit_surface_layer_snow_flux";
+    ScopedSurfaceLayerParams params(prefix.c_str());
+    const Orientation face(Direction::z, Orientation::low);
+    SurfaceLayerFields fields(make_qsurf_geometry(), true);
+    auto layer = fields.prepare_layer(face, active_faces({face}), prefix, true, false);
+    constexpr Real q_air = Real(0.012);
+    const Real t_skin = Real(300.0);
+    const Real u_star = Real(0.3);
+    fields.set_surface_cell_pressure(Real(1.0e5), q_air);
+
+    MultiFab* qsurf = layer->get_q_surf(0);
+    MultiFab skin(qsurf->boxArray(), qsurf->DistributionMap(), 1, qsurf->nGrowVect());
+    skin.setVal(t_skin);
+    MultiFab moisture(qsurf->boxArray(), qsurf->DistributionMap(), NumComponents,
+                      qsurf->nGrowVect());
+    const Real f_veg = Real(0.7), r_soil = Real(400.0), rh = Real(0.9);
+    const Real r_c = Real(120.0), p_n = Real(0.6), f_rest = Real(0.3);
+    // Every component 1: a snow fraction of 1 that must not be read without the share field.
+    moisture.setVal(Real(1.0));
+    moisture.setVal(f_veg, VegetationFraction, 1);
+    moisture.setVal(r_c, CanopyResistanceWithoutVPD, 1);
+    moisture.setVal(r_soil, SoilResistance, 1);
+    moisture.setVal(rh, GroundRelativeHumidity, 1);
+    moisture.setVal(Real(0.0), VaporDeficitParameter, 1);
+    moisture.setVal(Real(0.0), UnderCanopyResistance, 1);
+    MultiFab ground(moisture.boxArray(), moisture.DistributionMap(), 1, 0);
+    MultiFab snow(moisture.boxArray(), moisture.DistributionMap(), NumSnowFlux, 0);
+    ground.setVal(Real(-1.0));
+    snow.setVal(Real(-1.0));
+    layer->get_mac_avg_ptr(0, 4)->setVal(q_air);      // reference-height mixing ratio
+    layer->get_mac_avg_ptr(0, 6)->setVal(Real(5.0));  // wind speed
+    std::unique_ptr<MultiFab> z_phys_nd;
+    layer->set_skin_temperature(0, &skin);
+
+    // Each call starts the solve for z/L from the same state; it returns the r_a found.
+    const auto fill = [&] () {
+        layer->get_u_star(0)->setVal(u_star);
+        layer->get_olen(0)->setVal(Real(1.0e30));
+        layer->fill_qsurf_with_skin_moisture(0, fields.cons, z_phys_nd);
+        return layer_transfer(*layer).r_a;
+    };
+
+    // Without the snow's share field: the two-source form, whatever the snow fraction is.
+    layer->set_skin_moisture(0, &moisture, true, &ground);
+    const Real r_a = fill();
+    const Real q_free = qsurf->max(0);
+    const Real share_free = ground.max(0);
+    // The surface pressure is not the cell's: take q_sat from the two-source form itself.
+    Real q_sat = Real(0.0);
+    erf_qsatw(t_skin, Real(1000.0), q_sat, SolverChoice::saturation_method);
+    for (int n = 0; n < 2000; ++n) {
+        const Real got = two_source_surface_mixing_ratio(r_a, r_c, r_soil, f_veg, q_sat, rh, q_air);
+        q_sat *= (q_free / got);
+    }
+    ASSERT_GT(q_sat, q_air);
+    const Real deficit = q_sat - q_air;
+
+    const Real tol = sizeof(Real) == 8 ? Real(1.0e-10) : Real(1.0e-5);
+    // With the field and no snow: the same mixing ratio and soil share to the bit, whatever
+    // the other two snow components hold, and no flux from the snow.
+    moisture.setVal(Real(0.0), SnowFraction, 1);
+    moisture.setVal(f_rest, SnowFreeVegetationFraction, 1);
+    moisture.setVal(Real(0.0), SnowWaterRate, 1);
+    layer->set_skin_moisture(0, &moisture, true, &ground, nullptr, nullptr, &snow);
+    fill();
+    EXPECT_EQ(qsurf->max(0), q_free);
+    EXPECT_EQ(qsurf->min(0), q_free);
+    EXPECT_EQ(ground.max(0), share_free);
+    EXPECT_EQ(snow.max(SnowShare), Real(0.0));
+    EXPECT_EQ(snow.min(SnowShare), Real(0.0));
+    EXPECT_EQ(snow.max(SnowRemainder), Real(0.0));
+    EXPECT_EQ(snow.min(SnowRemainder), Real(0.0));
+
+    // Snow on the part p_n: in closed form. The rest of the column has the vegetated
+    // fraction of the SnowFreeVegetationFraction component, not of VegetationFraction.
+    const Real rho_cell = fields.cons.max(Rho_comp);
+    ASSERT_EQ(fields.cons.min(Rho_comp), rho_cell);
+    moisture.setVal(p_n, SnowFraction, 1);
+    moisture.setVal(no_snow_limit, SnowWaterRate, 1);
+    const Real r_s = fill();
+    const Real e_ground = (Real(1.0) - p_n) * (Real(1.0) - f_rest) * (rh * q_sat - q_air) / (r_s + r_soil);
+    const Real e_canopy = (Real(1.0) - p_n) * f_rest * deficit / (r_s + r_c);
+    const Real e_snow = p_n * deficit / r_s;
+    const Real e_all = e_ground + e_canopy + e_snow;
+    EXPECT_NEAR(qsurf->max(0), q_air + r_s * e_all, tol);
+    EXPECT_EQ(qsurf->min(0), qsurf->max(0));
+    EXPECT_GT(qsurf->max(0), q_free + Real(1.0e-4));
+    EXPECT_NEAR(snow.max(SnowShare), e_snow / e_all, Real(1.0e-5));
+    EXPECT_NEAR(snow.min(SnowShare), e_snow / e_all, Real(1.0e-5));
+    EXPECT_GT(snow.max(SnowShare), Real(0.5));
+    EXPECT_NEAR(ground.max(0), e_ground / e_all, Real(1.0e-5));
+    // The vegetated fraction of the rest matters: with that of the whole column the canopy's
+    // part would differ by more than the tolerance.
+    ASSERT_GT(std::abs((Real(1.0) - p_n) * (f_veg - f_rest) * deficit * (Real(1.0) / (r_s + r_c) -
+                       rh / (r_s + r_soil))) * r_s, Real(1.0e-5));
+    // The share times the flux plus the remainder is the snow's flux [kg/m^2/s].
+    EXPECT_GT(snow.min(SnowRemainder), Real(0.0));
+    EXPECT_NEAR(snow.max(SnowShare) * rho_cell * e_all + snow.max(SnowRemainder),
+                rho_cell * e_snow, Real(1.0e-5) * rho_cell * e_snow);
+
+    // A closed canopy over a dry soil: without the snow's own flux the column gives
+    // nothing; with it the snow sublimates at the potential rate of its part.
+    {
+        moisture.setVal(no_flux_resistance, CanopyResistanceWithoutVPD, 1);
+        moisture.setVal(no_flux_resistance, SoilResistance, 1);
+        layer->set_skin_moisture(0, &moisture, true, &ground);
+        fill();
+        EXPECT_LT(qsurf->max(0) - q_air, Real(1.0e-3) * deficit);
+        layer->set_skin_moisture(0, &moisture, true, &ground, nullptr, nullptr, &snow);
+        const Real r_d = fill();
+        EXPECT_NEAR(qsurf->max(0) - q_air, p_n * deficit, Real(1.0e-3) * deficit);
+        EXPECT_NEAR(snow.max(SnowShare) * rho_cell * (qsurf->max(0) - q_air) / r_d + snow.max(SnowRemainder),
+                    rho_cell * p_n * deficit / r_d, Real(1.0e-5) * rho_cell * p_n * deficit / r_d);
+        EXPECT_GT(snow.max(SnowShare), Real(0.99));
+        moisture.setVal(r_c, CanopyResistanceWithoutVPD, 1);
+        moisture.setVal(r_soil, SoilResistance, 1);
+    }
+
+    // Snow that holds less than the potential rate takes over the step gives what it holds:
+    // its flux is the limit, and the rest of the column is unchanged.
+    {
+        const Real rate = Real(0.25) * rho_cell * e_snow;
+        moisture.setVal(rate, SnowWaterRate, 1);
+        const Real r_h = fill();
+        const Real e_sum = (Real(1.0) - p_n) * ((Real(1.0) - f_rest) * (rh * q_sat - q_air) / (r_h + r_soil)
+                                                + f_rest * deficit / (r_h + r_c)) + rate / rho_cell;
+        EXPECT_NEAR(qsurf->max(0), q_air + r_h * e_sum, tol);
+        EXPECT_NEAR(snow.max(SnowShare) * rho_cell * e_sum + snow.max(SnowRemainder),
+                    rate, Real(1.0e-5) * rate);
+        // No snow left over the step: no flux of the snow, and its part of the column
+        // still gives nothing else.
+        moisture.setVal(Real(0.0), SnowWaterRate, 1);
+        const Real r_0 = fill();
+        EXPECT_NEAR(qsurf->max(0), q_air + r_0 * (Real(1.0) - p_n) *
+                    ((Real(1.0) - f_rest) * (rh * q_sat - q_air) / (r_0 + r_soil) + f_rest * deficit / (r_0 + r_c)),
+                    tol);
+        EXPECT_EQ(snow.max(SnowShare), Real(0.0));
+        EXPECT_EQ(snow.max(SnowRemainder), Real(0.0));
+        moisture.setVal(no_snow_limit, SnowWaterRate, 1);
+    }
+
+    // A column that leaves the kernel before the fluxes are formed (water under the surface
+    // layer's land mask here) must not keep the last call's share: the snow step would
+    // multiply it by this step's latent heat.
+    {
+        fill();
+        ASSERT_GT(snow.min(SnowShare), Real(0.5));
+        fields.lmask[0]->setVal(0);
+        fill();
+        EXPECT_EQ(snow.max(SnowShare), Real(0.0));
+        EXPECT_EQ(snow.min(SnowShare), Real(0.0));
+        EXPECT_EQ(snow.max(SnowRemainder), Real(0.0));
+        EXPECT_EQ(snow.min(SnowRemainder), Real(0.0));
+        fields.lmask[0]->setVal(1);
+        fill();
+    }
+
+    // Soil under the canopy: the canopy air's solve acts on the rest of the column, from
+    // the mixing ratio of that rest in the step before.
+    {
+        const Real r_u_ustar = Real(60.0);
+        moisture.setVal(r_u_ustar, UnderCanopyResistance, 1);
+        fill();
+        const auto t = layer_transfer(*layer);
+        const auto rest = erf_canopy_air::surface_with_soil_under_canopy(
+            t.r_a, r_u_ustar / t.u_star, r_soil, f_rest, q_sat, rh, q_air, q_air,
+            erf_canopy_air::JarvisCanopy{r_c, Real(0.0), q_sat});
+        EXPECT_NEAR(qsurf->max(0), q_air + (Real(1.0) - p_n) * (rest.q_surf - q_air) + p_n * deficit, tol);
+        EXPECT_NEAR(ground.max(0), (Real(1.0) - p_n) * rest.ground_share * (rest.q_surf - q_air) /
+                                   (qsurf->max(0) - q_air), Real(1.0e-5));
+        EXPECT_NEAR(snow.max(SnowShare), p_n * deficit / (qsurf->max(0) - q_air), Real(1.0e-5));
+        moisture.setVal(Real(0.0), UnderCanopyResistance, 1);
+    }
+
+    // Frost: air moister than the saturated skin. The snow takes it at the potential rate,
+    // also with no snow left over the step, and its share of the downward flux is positive.
+    const Real q_moist = q_sat + Real(0.004);
+    layer->get_mac_avg_ptr(0, 4)->setVal(q_moist);
+    moisture.setVal(Real(0.0), SnowWaterRate, 1);
+    const Real r_f = fill();
+    // The cell's vapor did not change, so the surface pressure and q_sat did not.
+    const Real d_rest = (Real(1.0) - p_n) * ((Real(1.0) - f_rest) * (rh * q_sat - q_moist) / (r_f + r_soil)
+                                             + f_rest * (q_sat - q_moist) / (r_f + r_c));
+    const Real d_snow = p_n * (q_sat - q_moist) / r_f;
+    EXPECT_NEAR(qsurf->max(0), q_moist + r_f * (d_rest + d_snow), tol);
+    EXPECT_NEAR(snow.max(SnowShare), d_snow / (d_rest + d_snow), Real(1.0e-5));
+    EXPECT_LT(snow.max(SnowShare) * rho_cell * (d_rest + d_snow) + snow.max(SnowRemainder), Real(0.0));
+}
+
 // Motivation: a Ball-Berry column can have more than one canopy air that balances (the column
 // of CanopyAir.FollowsOneOfSeveralSolutions). The surface layer must hand the solver the last
 // step's surface mixing ratio, so that the column keeps the solution it had.
