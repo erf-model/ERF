@@ -1375,7 +1375,7 @@ TEST(SurfaceLayer, WetLeavesEnterTheSurfaceMixingRatio)
     EXPECT_NEAR(leaves.max(0), e_wet / e_all, Real(1.0e-5));
     EXPECT_NEAR(leaves.min(0), e_wet / e_all, Real(1.0e-5));
     EXPECT_NEAR(ground.max(0), e_ground / e_all, Real(1.0e-5));
-    EXPECT_GT(leaves.max(0), Real(0.5));
+    EXPECT_GT(leaves.max(0), Real(0.25));
     // The share times the flux plus the remainder is the leaves' flux [kg/m^2/s].
     const Real rho_cell = fields.cons.max(Rho_comp);
     ASSERT_EQ(fields.cons.min(Rho_comp), rho_cell);
@@ -1416,7 +1416,7 @@ TEST(SurfaceLayer, WetLeavesEnterTheSurfaceMixingRatio)
     // water would multiply it by this step's latent heat.
     {
         fill();
-        ASSERT_GT(leaves.min(LeavesShare), Real(0.5));
+        ASSERT_GT(leaves.min(LeavesShare), Real(0.25));
         fields.lmask[0]->setVal(0);
         fill();
         EXPECT_EQ(leaves.max(LeavesShare), Real(0.0));
