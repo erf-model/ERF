@@ -1,4 +1,9 @@
 #26.12
+    -- Two-way coupling: (rho KE) is refluxed onto a level only if that level and the finer one
+       both carry it. A level whose closure has no prognostic KE (Smagorinsky2D under a
+       Deardorff level, for example) never advected or dissipated what the reflux added, so it
+       grew without bound in the coarse cells beside the finer level, came back through that
+       level's ghost cells and could stop the run
     -- Bubble and MultiSpecies Bubble problems on anelastic levels: the warm bubble was
        lost. Both put it in the density perturbation, which a fixed-density level does not
        apply. The dry bubble now goes in rho theta there whatever prob.perturb_rho says.
