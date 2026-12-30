@@ -1,4 +1,7 @@
 #26.12
+    -- New input erf.noahmp_host_threads (default 1): the Noah-MP blocks of an MPI rank run on
+       that many CPU threads at once, which helps a GPU run, where one rank owns all the
+       land and Noah-MP stays on the CPU. Results do not depend on it
     -- Bubble and MultiSpecies Bubble problems on anelastic levels: the warm bubble was
        lost. Both put it in the density perturbation, which a fixed-density level does not
        apply. The dry bubble now goes in rho theta there whatever prob.perturb_rho says.

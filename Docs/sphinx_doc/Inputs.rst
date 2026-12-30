@@ -5230,6 +5230,11 @@ List of Parameters
 |                             | the run, ``warn`` prints the count and the first cells,  |                    |                  |
 |                             | ``off`` skips the check (:ref:`sec:NoahMPModel`)         |                    |                  |
 +-----------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.noahmp_host_threads** | CPU threads per MPI rank that run the rank's Noah-MP     | Integer >= 1       | 1                |
+|                             | blocks (the ground boxes of a level) at the same time;   |                    |                  |
+|                             | results do not depend on it. More than 1 needs Noah-MP   |                    |                  |
+|                             | built with a GNU, Intel or NVHPC Fortran compiler        |                    |                  |
++-----------------------------+----------------------------------------------------------+--------------------+------------------+
 
 With ``erf.noahmp_land_from_level0 = true`` (default false) every finer level takes its
 land state and its heat and moisture fluxes from level 0's Noah-MP, also when it has a

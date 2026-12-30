@@ -8182,9 +8182,38 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
         LABELS "regression;noahmp")
       unset(TEST_NAME)
+
+      # The same deck on one rank, which then owns all four ground blocks of each level, on 1
+      # and on 4 host threads (erf.noahmp_host_threads): identical plotfiles.
+      set(TEST_NAME NoahMP_HostThreads)
+      set(CURRENT_TEST_BINARY_DIR "${CMAKE_BINARY_DIR}/Tests/test_files/${TEST_NAME}")
+      file(MAKE_DIRECTORY "${CURRENT_TEST_BINARY_DIR}")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=1"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_NoahMPLevels/TwoStream_NoahMPLevels.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_NOAHMP_LEVELS_CHECKER}"
+        "-DONLY_HOST_THREADS=ON"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunTwoStreamNoahMPLevels.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS 4
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;noahmp")
+      unset(TEST_NAME)
     endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, WRFInput_SEBTypeMaps, WRF_SiblingNests_NoahMP, and WRF_MultilevelNesting_EdgeCases: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, WRFInput_SEBTypeMaps, WRF_SiblingNests_NoahMP, NoahMP_HostThreads, and WRF_MultilevelNesting_EdgeCases: Python netCDF4 and numpy are required")
   endif()
 endif()
 

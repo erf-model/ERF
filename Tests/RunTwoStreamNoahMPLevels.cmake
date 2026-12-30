@@ -8,6 +8,10 @@
 #   regrid  the refined region moves, which a level running Noah-MP on its own land file
 #           cannot do: the run must stop with the message that says so.
 #
+# With ONLY_HOST_THREADS (test NoahMP_HostThreads) it runs none of these, but the own leg's
+# deck on one rank with several blocks and a land step every ERF step, on 1 and on 4 host
+# threads (erf.noahmp_host_threads): the plotfiles must be identical.
+#
 # The level-0 land file, the sounding and Noah-MP's table are those of
 # Exec/RegTests/NoahMP_Ideal (LAND_DIR).
 # -DX= defines X as empty, so test for a value, not for DEFINED
@@ -78,6 +82,43 @@ function(check_leg leg)
         message(FATAL_ERROR "RunTwoStreamNoahMPLevels.cmake: the checker failed on the ${leg} run: ${check_result}")
     endif()
 endfunction()
+
+if(ONLY_HOST_THREADS)
+    if("${FCOMPARE}" STREQUAL "")
+        message(FATAL_ERROR "RunTwoStreamNoahMPLevels.cmake: FCOMPARE must be given with ONLY_HOST_THREADS")
+    endif()
+    erf_resolve_executable(FCOMPARE "${FCOMPARE}" CONFIG "${CONFIG}"
+        CONTEXT "RunTwoStreamNoahMPLevels.cmake: fcompare")
+    foreach(nthreads 1 4)
+        set(leg threads_${nthreads})
+        stage_leg("${WORKING_DIRECTORY}/${leg}")
+        # The first land step always runs on one thread, so take one every ERF step
+        file(READ "${WORKING_DIRECTORY}/${leg}/namelist.erf" namelist_text)
+        string(REGEX REPLACE "(FORCING|NOAH|OUTPUT)_TIMESTEP( *)= 3600" "\\1_TIMESTEP\\2= 1" namelist_1s "${namelist_text}")
+        if(namelist_1s STREQUAL namelist_text)
+            message(FATAL_ERROR "RunTwoStreamNoahMPLevels.cmake: no *_TIMESTEP = 3600 to replace in ${WORKING_DIRECTORY}/${leg}/namelist.erf")
+        endif()
+        file(WRITE "${WORKING_DIRECTORY}/${leg}/namelist.erf" "${namelist_1s}")
+        run_leg(${leg} TRUE erf.noahmp_host_threads=${nthreads} amr.max_grid_size=2 max_step=12
+                erf.plot2d_int_1=12 erf.plot_int_1=12 "erf.plot_vars_1=density theta x_velocity")
+    endforeach()
+    file(READ "${WORKING_DIRECTORY}/threads_4/simulation.log" threads_log)
+    if(NOT threads_log MATCHES "\\(4 blocks on 4 host threads\\)")
+        message(FATAL_ERROR "RunTwoStreamNoahMPLevels.cmake: the threads_4 run did not run 4 blocks on 4 host threads (see ${WORKING_DIRECTORY}/threads_4/simulation.log)")
+    endif()
+    foreach(plt plt00012 plt2d00012)
+        execute_process(
+            COMMAND "${FCOMPARE}" "${WORKING_DIRECTORY}/threads_1/${plt}" "${WORKING_DIRECTORY}/threads_4/${plt}"
+            OUTPUT_VARIABLE fc_out
+            ERROR_VARIABLE fc_out
+            RESULT_VARIABLE fc_rc)
+        if(NOT fc_rc EQUAL 0)
+            message(FATAL_ERROR "RunTwoStreamNoahMPLevels.cmake: ${plt} depends on erf.noahmp_host_threads (${fc_rc}):\n${fc_out}")
+        endif()
+    endforeach()
+    message("1 and 4 host threads give the same plotfiles")
+    return()
+endif()
 
 if(NOT ONLY_RESTART_PARITY)
     stage_leg("${WORKING_DIRECTORY}/own")
