@@ -116,19 +116,9 @@ ERF::FillIntermediatePatch (int lev, double time_d,
     else
     {
         //
-        // The state is filled in place: only its ghost cells change.  Planes read from a file
-        // (m_r2d) are imposed on every component, not only on those filled here, so with them
-        // the fill goes through a temporary, of which only the filled components are copied back.
+        // The state is filled in place: only its ghost cells change.
         //
-        const bool use_tmp = (m_r2d && !solverChoice.use_real_bcs);
-        MultiFab tmp;
-        if (use_tmp) {
-            tmp.define(mfs_vel[Vars::cons]->boxArray(),mfs_vel[Vars::cons]->DistributionMap(),
-                       mfs_vel[Vars::cons]->nComp()   ,mfs_vel[Vars::cons]->nGrowVect());
-            tmp.setVal(bogus_large_value);
-            MultiFab::Copy(tmp,*mfs_vel[Vars::cons],Rho_comp,Rho_comp,1,tmp.nGrowVect());
-        }
-        MultiFab& mf = (use_tmp) ? tmp : *mfs_vel[Vars::cons];
+        MultiFab& mf = *mfs_vel[Vars::cons];
 
         // Which coarse time level(s) to take is decided in double precision
         const TimeLevelSel csel = select_time_level(time_d, t_old[lev-1], t_new[lev-1]);
@@ -149,28 +139,21 @@ ERF::FillIntermediatePatch (int lev, double time_d,
         FillPatchTwoLevelsCons(lev, mf, IntVect{ng_cons}, time_rel, cmf, ctime, fmf, ftime,
                                icomp_cons, icomp_cons, ncomp_cons, icomp_cons);
 
-        // Impose physical bc's on fine data (note time and 0 are not used)
-        // Note that we do this after the FillPatch because imposing physical bc's on fine ghost
-        //      cells that need to be filled from coarse requires that we have done the interpolation first
-        // Quantities ingested from boundary planes are not imposed by physbcs_cons; the density
-        // among them is also read by MomentumToVelocity below at the ingested faces
-        if (use_tmp) {
-            fill_from_bndryregs(lev, {&mf, mfs_vel[Vars::xvel], mfs_vel[Vars::yvel], mfs_vel[Vars::zvel]},
-                                time_d, true);
-        }
-        // The physical bc's of all these components are imposed again at the end of this routine.
-        // Before that, only MomentumToVelocity below reads any of them, and only the density
-        const bool fills_rho_for_vel = (!cons_only && icomp_cons == Rho_comp);
-        if (use_tmp || fills_rho_for_vel) {
-            bool do_fb = true; bool do_terrain_adjustment = false;
-            (*physbcs_cons[lev])(mf,*mfs_vel[Vars::xvel],*mfs_vel[Vars::yvel],
-                                 icomp_cons,ncomp_cons,IntVect{ng_cons},time,BCVars::cons_bc,
-                                 do_fb, do_terrain_adjustment);
-        }
+        // The physical bc's of the conserved state are imposed at the end of this routine: until
+        // then its ghost cells outside the domain are not valid.  The one exception is the
+        // density, which MomentumToVelocity below reads there, so it gets its bc's here too.
+        // This comes after the FillPatch because imposing physical bc's on fine ghost cells that
+        // need to be filled from coarse requires that we have done the interpolation first.
+        // The planes read from a file are not imposed by physbcs_cons, so they go in before it.
+        if (!cons_only && icomp_cons == Rho_comp) {
+            const bool planes = (m_r2d && !solverChoice.use_real_bcs);
+            if (planes) { fill_from_bndryregs(lev, mfs_vel, time_d, true); }
 
-        // Make sure to only copy back the components we worked on
-        if (use_tmp) {
-            MultiFab::Copy(*mfs_vel[Vars::cons],mf,icomp_cons,icomp_cons,ncomp_cons,IntVect{ng_cons});
+            // The FillPatch has filled the ghost cells the level's own boxes cover
+            bool do_fb = planes; bool do_terrain_adjustment = false;
+            (*physbcs_cons[lev])(mf,*mfs_vel[Vars::xvel],*mfs_vel[Vars::yvel],
+                                 Rho_comp,1,IntVect{ng_cons},time,BCVars::cons_bc,
+                                 do_fb, do_terrain_adjustment);
         }
 
         // *****************************************************************************************
