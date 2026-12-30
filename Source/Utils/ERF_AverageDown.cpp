@@ -162,6 +162,16 @@ ERF::AverageDownTo (int crse_lev, int scomp, int ncomp, bool do_full_state_and_m
 
     int fine_lev = crse_lev+1;
 
+    // (rho KE) is averaged down only if both levels carry it.  A finer level that does not would
+    // overwrite the KE the coarser one evolves with the values it was initialized with.
+    const bool keep_crse_ke = (scomp <= RhoKE_comp && RhoKE_comp < scomp+ncomp) && !solverChoice.couples_ke(crse_lev);
+    MultiFab crse_ke;
+    if (keep_crse_ke) {
+        const MultiFab& ccons = vars_new[crse_lev][Vars::cons];
+        crse_ke.define(ccons.boxArray(), ccons.DistributionMap(), 1, 0);
+        MultiFab::Copy(crse_ke, ccons, RhoKE_comp, 0, 1, 0);
+    }
+
     if (if_fluid_mass) {
         // the fine cell volume, detJ/(m_x m_y), as in the scaling of the plain branch
         const MultiFab& fcons = vars_new[fine_lev][Vars::cons];
@@ -301,6 +311,8 @@ ERF::AverageDownTo (int crse_lev, int scomp, int ncomp, bool do_full_state_and_m
                     vol_fine, *detJ_cc[fine_lev],
                     scomp, ncomp, refRatio(crse_lev));
     }
+
+    if (keep_crse_ke) { MultiFab::Copy(vars_new[crse_lev][Vars::cons], crse_ke, 0, RhoKE_comp, 1, 0); }
 
     vars_new[crse_lev][Vars::cons].FillBoundary(geom[crse_lev].periodicity());
 
