@@ -270,7 +270,9 @@ ERF::WriteCheckpointFile () const
        // fixed dt and fixed fast dt given in the inputs and those the run reached (lower if the
        // limit lowered them), so a restart with the same inputs continues with exactly the
        // same dt and does not check the restored grids again
-       if (fixed_dt_cfl_limit && fixed_dt_input[0] > 0.0) {
+       // With erf.advance_atmosphere = false the fixed dt was not checked: write nothing, so a
+       // restart that advances the atmosphere checks it
+       if (fixed_dt_cfl_limit && fixed_dt_input[0] > 0.0 && solverChoice.advance_atmosphere) {
            std::string FixedDtFileName(checkpointname + "/fixed_dt_cfl_limit");
            std::ofstream FixedDtFile;
            FixedDtFile.open(FixedDtFileName.c_str(), std::ofstream::out   |
@@ -2829,8 +2831,9 @@ ERF::ReadCheckpointFile ()
     // The fixed dt of the run that wrote the checkpoint, if the inputs still give the same fixed
     // dt on every level: restored exactly (lowered if the CFL limit lowered it).  With the same
     // erf.cfl the restored grids are taken as checked, so the restart continues exactly as the
-    // run would have; with a different erf.cfl, ComputeDt checks them again
-    if (fixed_dt_cfl_limit && fixed_dt[0] > zero &&
+    // run would have; with a different erf.cfl, ComputeDt checks them again.  With
+    // erf.advance_atmosphere = false the fixed dt of the inputs is kept: no limit applies to it
+    if (fixed_dt_cfl_limit && fixed_dt[0] > zero && solverChoice.advance_atmosphere &&
         erf_checkpoint::file_exists_on_io(restart_chkfile + "/fixed_dt_cfl_limit")) {
         Vector<char> FixedDtCharPtr;
         ParallelDescriptor::ReadAndBcastFile(restart_chkfile + "/fixed_dt_cfl_limit", FixedDtCharPtr);

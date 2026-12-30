@@ -27,6 +27,13 @@ using namespace amrex;
 void
 ERF::ComputeDt (int step, double cur_time_d)
 {
+    // erf.advance_atmosphere = false: no flow is advanced, so erf.fixed_dt has no stability
+    // limit to meet and is kept as given (CheckAdvanceAtmosphere requires it, on one level)
+    if (!solverChoice.advance_atmosphere) {
+        dt[0] = ClampDtToStopTime(fixed_dt[0], cur_time_d);
+        return;
+    }
+
     Vector<double> dt_tmp(finest_level+1);
 
     // Explicit diffusion rates per level (1/s): eddy, from the diffusivities of the last step,
@@ -137,22 +144,8 @@ ERF::ComputeDt (int step, double cur_time_d)
             Print() << "Timestep 0: shrink level 0 initial dt by " << init_shrink << std::endl;
         }
     }
-    //
-    // Limit dt by the value of stop_time.
-    // Recall that stop_time is total time, but t_new is elapsed time,
-    //     so we must add start_time to t_new
-    //
-    const double eps = 1.e-3*dt_0;
-    if (cur_time_d + dt_0 > (stop_time - start_time) - eps) {
-        const double dt_clamp = (stop_time - start_time) - cur_time_d;
-        // Shorten the step only for a real partial step, not when the remaining interval is dt
-        // to within the round-off of cur_time_d (tolerance as in the stop test of Evolve)
-        if (std::abs(dt_clamp - dt_0) > 1.e-6*dt_0) {
-            dt_0 = dt_clamp;
-        }
-    }
-
-    dt[0] = dt_0;
+    // Limit dt by the value of stop_time
+    dt[0] = ClampDtToStopTime(dt_0, cur_time_d);
     for (int lev = 1; lev <= finest_level; ++lev) {
         dt[lev] = dt[lev-1] / nsubsteps[lev];
     }
@@ -189,6 +182,29 @@ ERF::ComputeDt (int step, double cur_time_d)
             }
         }
     }
+}
+
+/**
+ * The level 0 time step limited by stop_time. Recall that stop_time is total time, but
+ * cur_time_d is elapsed time, so start_time is added to it.
+ *
+ * @param[in] dt_0 the level 0 time step before the limit
+ * @param[in] cur_time_d elapsed time at the start of the step
+ * @return dt_0, or the time left to stop_time if that is shorter
+ */
+double
+ERF::ClampDtToStopTime (double dt_0, double cur_time_d) const
+{
+    const double eps = 1.e-3*dt_0;
+    if (cur_time_d + dt_0 > (stop_time - start_time) - eps) {
+        const double dt_clamp = (stop_time - start_time) - cur_time_d;
+        // Shorten the step only for a real partial step, not when the remaining interval is dt
+        // to within the round-off of cur_time_d (tolerance as in the stop test of Evolve)
+        if (std::abs(dt_clamp - dt_0) > 1.e-6*dt_0) {
+            dt_0 = dt_clamp;
+        }
+    }
+    return dt_0;
 }
 
 /**

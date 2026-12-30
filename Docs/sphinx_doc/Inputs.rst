@@ -1088,6 +1088,11 @@ List of Parameters
 |                                      | Courant number (see Notes); false keeps erf.fixed_dt as  |                    |                   |
 |                                      | given                                                    |                    |                   |
 +--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
+| **erf.advance_atmosphere**           | false holds the state of the atmosphere as initialized   | Boolean            | true              |
+|                                      | or restarted: each step advances the time and the fire   |                    |                   |
+|                                      | coupling only. Needs erf.fixed_dt, which is then kept as |                    |                   |
+|                                      | given, and amr.max_level = 0 (see Notes)                 |                    |                   |
++--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
 | **erf.fixed_fast_dt**                | set fast dt as this value                                | Real > 0           | unused if not set |
 +--------------------------------------+----------------------------------------------------------+--------------------+-------------------+
 | **erf.fixed_mri_dt_ratio**           | set fast dt as slow dt / this ratio                      | even int > 0       | only relevant if  |
@@ -1408,6 +1413,39 @@ Notes
      fixed timestep above the CFL limit can make the run unstable, for example on a refined level
      (`erf-model/ERF#5238 <https://github.com/erf-model/ERF/issues/5238>`_).
      Set **erf.fixed_dt_cfl_limit** = false to keep **erf.fixed_dt** as given.
+
+   * **erf.advance_atmosphere** = false is for a model coupled to ERF that does not need the
+     flow to change, for example a fire that spreads on one wind field. Nothing in the step of the
+     atmosphere runs: the dynamical core, the microphysics, the radiation, the turbulence and
+     surface schemes, the forcing and nudging terms and the wind farm models. The state of the
+     atmosphere stays as it was initialized or read from a checkpoint; the plotfiles and
+     checkpoints still carry it. Each step advances the time by **erf.fixed_dt** and, in a build
+     with the fire coupling, the fire. No flow is advanced, so **erf.fixed_dt** is not compared
+     with the CFL limit or lowered, whatever **erf.fixed_dt_cfl_limit**; **erf.cfl**,
+     **erf.init_shrink**, **erf.change_max** and **erf.fixed_fast_dt** have no effect, nor
+     does **erf.use_coupled_sst**: the sea surface temperature of a coupled ocean is
+     read by the surface schemes, which do not run. A fixed
+     timestep lowered by an earlier run is not restored from its checkpoint, and a checkpoint
+     written with the atmosphere held does not record the timestep as checked, so a restart
+     that advances the atmosphere checks it. The run stops at start-up:
+
+     - without **erf.fixed_dt**, or with **amr.max_level** > 0;
+     - with **erf.fire.coupling_type** other than ``"passive"``, with
+       **erf.fire.smoke_enable** = true, or with a fire engine that asks for the rain of the
+       atmosphere;
+     - with **erf.flood.enable** = true, **erf.structures.model** or **erf.dust.enable** = true;
+     - with **erf.terrain_type** = ``MovingFittedMesh``, whose mesh is moved inside the step
+       of the atmosphere;
+     - with **erf.use_real_bcs** = true, **erf.input_bndry_planes** = true,
+       **erf.custom_binary.lateral_forcing** or **erf.custom_binary.surface_forcing**, whose
+       data would change the held state;
+     - with **erf.compute_mean_vars** = true, **erf.time_avg_vel** = true, the SBM
+       microphysics, or particles, which are advanced inside the step of the atmosphere.
+
+     Two limits remain with the user. The boundary conditions are still applied to the ghost
+     cells at each step's time, so boundary values that depend on time change the ghost cells of
+     the held state; periodic and steady boundaries leave it unchanged. And ERF no longer
+     bounds **erf.fixed_dt**: it must suit the coupled model, which receives it as its step.
 
 .. _examples-of-usage-6:
 
