@@ -3251,6 +3251,11 @@ add_test_abort(HeldAtmosphere_NeedsOneLevel ${CMAKE_CURRENT_SOURCE_DIR}/test_fil
                ScalarAdvectionUniformU.i
                "erf.advance_atmosphere = false needs amr.max_level = 0"
                "erf.advance_atmosphere=false erf.fixed_dt=1.0 amr.max_level=1")
+# a moving mesh: its heights are advanced in the step that does not run
+add_test_abort(HeldAtmosphere_NoMovingMesh ${CMAKE_CURRENT_SOURCE_DIR}/test_files/ScalarDiffusion_Reflux
+               ScalarDiffusion_Reflux.i
+               "erf.advance_atmosphere = false cannot be combined with erf.terrain_type = MovingFittedMesh"
+               "amr.max_level=0 erf.terrain_type=MovingFittedMesh prob.custom_terrain_type=MovingSineWave prob.Ampl=0 erf.molec_diff_type=None erf.fixed_dt=0.01 erf.advance_atmosphere=false")
 add_test_r(ScalarAdvectionShearedU           ""  "erf_exec" "plt00080")
 add_test_r(ScalarAdvDiff_order2              ""  "erf_exec" "plt00020")
 add_test_r(ScalarAdvDiff_order3              ""  "erf_exec" "plt00020")

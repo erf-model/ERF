@@ -1422,7 +1422,9 @@ Notes
      checkpoints still carry it. Each step advances the time by **erf.fixed_dt** and, in a build
      with the fire coupling, the fire. No flow is advanced, so **erf.fixed_dt** is not compared
      with the CFL limit or lowered, whatever **erf.fixed_dt_cfl_limit**; **erf.cfl**,
-     **erf.init_shrink**, **erf.change_max** and **erf.fixed_fast_dt** have no effect. A fixed
+     **erf.init_shrink**, **erf.change_max** and **erf.fixed_fast_dt** have no effect, and
+     neither has **erf.use_coupled_sst**: the sea surface temperature of a coupled ocean is
+     read by the surface schemes, which do not run. A fixed
      timestep lowered by an earlier run is not restored from its checkpoint, and a checkpoint
      written with the atmosphere held does not record the timestep as checked, so a restart
      that advances the atmosphere checks it. The run stops at start-up:
@@ -1432,6 +1434,8 @@ Notes
        **erf.fire.smoke_enable** = true, or with a fire engine that asks for the rain of the
        atmosphere;
      - with **erf.flood.enable** = true, **erf.structures.model** or **erf.dust.enable** = true;
+     - with **erf.terrain_type** = ``MovingFittedMesh``, whose mesh is moved inside the step
+       of the atmosphere;
      - with **erf.use_real_bcs** = true, **erf.input_bndry_planes** = true,
        **erf.custom_binary.lateral_forcing** or **erf.custom_binary.surface_forcing**, whose
        data would change the held state;

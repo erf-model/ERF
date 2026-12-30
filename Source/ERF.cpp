@@ -6473,6 +6473,11 @@ ERF::CheckAdvanceAtmosphere () const
         Abort("erf.advance_atmosphere = false cannot be combined with erf.custom_binary.lateral_forcing"
               " or erf.custom_binary.surface_forcing: the forcing data would change the held state");
     }
+    // The mesh heights are advanced in the step of the atmosphere
+    if (solverChoice.terrain_type == TerrainType::MovingFittedMesh) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.terrain_type ="
+              " MovingFittedMesh: the mesh is moved in the step of the atmosphere, which does not run");
+    }
     // Output that is accumulated inside the step that does not run
     if (solverChoice.compute_mean_vars) {
         Abort("erf.advance_atmosphere = false cannot be combined with erf.compute_mean_vars = true:"
@@ -6535,6 +6540,12 @@ ERF::CheckAdvanceAtmosphere () const
             << " erf.fixed_dt is not checked against the CFL limit." << std::endl;
 }
 
+/**
+ * Checks of inputs that depend on each other: the time step (erf.cfl, erf.fixed_dt,
+ * erf.fixed_fast_dt, erf.fixed_mri_dt_ratio, erf.diffusive_dt_limit), the real boundary data
+ * (erf.use_wrf_bdy_density, the nudging factors, the relaxation width) and the coarse-fine
+ * widths (cf_width, cf_set_width). Called at the end of ERF::ReadParameters.
+ */
 void
 ERF::ParameterSanityChecks ()
 {
