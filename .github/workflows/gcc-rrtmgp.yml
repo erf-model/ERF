@@ -88,7 +88,7 @@ jobs:
         token: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Setup Spack
-      uses: spack/setup-spack@16b756799ede8b28951287f89bcd3fdb32ec1ca3 # v3.0.0
+      uses: spack/setup-spack@e05bc5fa064a33c18d30e76b797adbb8e112baa0 # v4.0.0
       with:
         spack_path: ${{ github.workspace }}/spack_install_dir
         spack_ref: cd657f2c90770f5722715f6a0f95d7a5a359359b
