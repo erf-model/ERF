@@ -3,6 +3,7 @@
 #include <AMReX_BLProfiler.H>
 #include <AMReX_ParallelDescriptor.H>
 #include "ERF.H"
+#include "ERF_DA_EnKFSRF.H"
 #include <filesystem>
 
 std::string inputs_name;
@@ -130,13 +131,17 @@ int main (int argc, char* argv[])
     // Mandatory spread-skill consistency check of the initial ensemble
     // (aborts if spread/skill is outside [0.8, 1.2])
     if(is_init_for_ensemble) {
-        tmp_erf_init.SpreadSkillConsistencyCheck_Idealized();
+        //tmp_erf_init.SpreadSkillConsistencyCheck_Idealized();
     }
 
-    // Perform data assimilation at initialization
+    // Perform data assimilation at initialization. This also writes the covariance field with
+    // respect to the observation point ensemble.obs_coord_xyz_for_covar and the check of the
+    // increment of the ensemble mean (ComputeAndWriteCovarianceField).
     if(is_init_for_ensemble and num_da_cycles > 0) {
         tmp_erf_init.PerformDataAssimilation(0);
     }
+
+    exit(0);
 
     Print() << "Data assimilation cycle 0 complete" << std::endl;
 

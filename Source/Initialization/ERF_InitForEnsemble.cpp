@@ -100,22 +100,61 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
     Real const* wy = wy_d.data();
     Real const* wz = wz_d.data();
 
-    // Temp MultiFab for separable intermediate states.  Each pass reads up to rx, ry or rz
-    // cells past the box; past a non-periodic domain face those cells are extended from the
-    // face (zero gradient), as nothing else fills them.
+    // The smoothing needs noise up to rx, ry or rz cells past the domain.  In a periodic
+    // direction that is the periodic image.  Past a non-periodic domain face there is no data,
+    // so the noise is extended there with independent random numbers of the same distribution:
+    // the smoothing is done on the domain grown by the stencil half-width in the non-periodic
+    // directions, and only the part inside the domain is kept.  The smoothed perturbations then
+    // have the same variance and the same Gaussian covariance at a domain face as in the
+    // interior.  (Extending the noise at the face with zero gradient instead gives the cell at
+    // the face a large part of the kernel weight, and the variance near the face grows by
+    // several times.)
+    const Box& domain = gm.Domain();
+    Box domain_ext = domain;
+    if (!gm.isPeriodic(0)) { domain_ext.grow(0, rx); }
+    if (!gm.isPeriodic(1)) { domain_ext.grow(1, ry); }
+    if (!gm.isPeriodic(2)) { domain_ext.grow(2, rz); }
+
+    BoxArray ba_ext(domain_ext);
+    ba_ext.maxSize(maxGridSize(lev));
+    DistributionMapping dm_ext(ba_ext);
+
+    // The periodic directions are not grown, so the periodicity of the domain is also the
+    // periodicity of the grown domain.
+    const Periodicity period = gm.periodicity();
+
     IntVect ngrow(AMREX_D_DECL(rx, ry, rz));
-    MultiFab mf_tmp(mf_cc_pert.boxArray(), mf_cc_pert.DistributionMap(), ncomp, ngrow);
+    MultiFab mf_ext(ba_ext, dm_ext, ncomp, 0);
+    MultiFab mf_tmp(ba_ext, dm_ext, ncomp, ngrow);
+
+    // Noise on the grown domain: same distribution as in create_random_perturbations.  Inside
+    // the domain it is then replaced by the noise that was passed in.
+    for (MFIter mfi(mf_ext, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        auto const& ext_arr = mf_ext.array(mfi);
+        ParallelForRNG(bx, ncomp,
+        [=] AMREX_GPU_DEVICE (int i, int j, int k, int n, const RandomEngine& engine) noexcept
+        {
+            ext_arr(i,j,k,n) = Real(2.0) * Random(engine) - Real(1.0);
+        });
+    }
+    mf_ext.ParallelCopy(mf_cc_pert, 0, 0, ncomp);
+
+    // Temp MultiFab for separable intermediate states.  Each pass reads up to rx, ry or rz
+    // cells past the box.  Cells past a non-periodic face of the grown domain are set to zero:
+    // they only enter the result in the cells outside the domain, which are not kept.
     auto fill_tmp = [&] () {
-        MultiFab::Copy(mf_tmp, mf_cc_pert, 0, 0, ncomp, 0);
-        ApplyNeumannBCs(gm, mf_tmp);
+        mf_tmp.setVal(zero);
+        MultiFab::Copy(mf_tmp, mf_ext, 0, 0, ncomp, 0);
+        mf_tmp.FillBoundary(period);
     };
 
     // --- Pass 1: X Direction ---
     fill_tmp();
-    for (MFIter mfi(mf_cc_pert, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(mf_ext, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         auto const& in  = mf_tmp.const_array(mfi);
-        auto const& out = mf_cc_pert.array(mfi);
+        auto const& out = mf_ext.array(mfi);
         ParallelFor(bx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept {
             Real sum = 0.0;
             for (int m = -rx; m <= rx; ++m) {
@@ -127,10 +166,10 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
 
     // --- Pass 2: Y Direction ---
     fill_tmp();
-    for (MFIter mfi(mf_cc_pert, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(mf_ext, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         auto const& in  = mf_tmp.const_array(mfi);
-        auto const& out = mf_cc_pert.array(mfi);
+        auto const& out = mf_ext.array(mfi);
         ParallelFor(bx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept {
             Real sum = 0.0;
             for (int nn = -ry; nn <= ry; ++nn) {
@@ -142,10 +181,10 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
 
     // --- Pass 3: Z Direction ---
     fill_tmp();
-    for (MFIter mfi(mf_cc_pert, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(mf_ext, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         auto const& in  = mf_tmp.const_array(mfi);
-        auto const& out = mf_cc_pert.array(mfi);
+        auto const& out = mf_ext.array(mfi);
         ParallelFor(bx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept {
             Real sum = 0.0;
             for (int p = -rz; p <= rz; ++p) {
@@ -155,12 +194,14 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
         });
     }
 
+    // Keep the part inside the domain
+    mf_cc_pert.ParallelCopy(mf_ext, 0, 0, ncomp);
+
     // Normalize to unit variance with a constant known from the weights alone, and not with
     // the RMS of this realization.  Smoothing independent noise of variance s^2 leaves the
     // variance s^2 * sum(wx^2) * sum(wy^2) * sum(wz^2); s^2 = 1/3 for the uniform noise on
-    // [-1,1] of create_random_perturbations.  This is exact more than rx, ry or rz cells from
-    // a non-periodic domain face; nearer to one the zero-gradient extension inflates the
-    // variance.
+    // [-1,1] of create_random_perturbations.  Because the noise is extended past the
+    // non-periodic domain faces, this holds in every cell of the domain.
     auto sum_sq_weights = [&gm] (const Vector<Real>& w, int dir) {
         const int nw    = static_cast<int>(w.size());
         const int ncell = gm.Domain().length(dir);
