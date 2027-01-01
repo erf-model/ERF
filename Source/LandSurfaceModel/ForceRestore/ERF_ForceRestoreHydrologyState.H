@@ -101,11 +101,22 @@ public:
      * @param c1        the C1 term of the water into the surface layer, per column, in the
      *                  components of SEBMoistureC1 (erf.radiation.seb_moisture_c1_from_soil;
      *                  ForceRestoreLand::fill_moisture_c1_terms), or nullptr: C1 = 1
-     * @param ground_share the bare-soil share of the evaporation the balance took from q_s
+     * @param ground_share the soil's share of the evaporation the balance took from q_s
      *                  with C1 (ForceRestoreLand), or nullptr: 1. Where C1 is active, the
      *                  snow layer's sublimation enters q_s at this share and q_deep in full;
-     *                  the balance took the rest of that water from the column alone
-     * @return the step's domain sums, reduced over ranks
+     *                  the balance took the rest of that water from the column alone.
+     *                  Not read with @p snow_direct
+     * @param canopy_water what the water on the leaves hands the soil this step [kg/m^2],
+     *                  in the components of ForceRestoreCanopyWater::SoilWater, or nullptr
+     *                  (ERF_ForceRestoreCanopyWaterState.H): its throughfall enters in
+     *                  place of the rain, and the soil's evaporation is E less the vapor
+     *                  the leaves gave. The Rain total keeps the rain above the leaves. It
+     *                  needs prm.rain, which the step asserts
+     * @param snow_direct with erf.radiation.seb_snow_direct_sublimation the snow's
+     *                  sublimation is no part of the soil's share of the evaporation, so
+     *                  where C1 is active none of it enters q_s and all of it q_deep
+     * @return the step's domain sums, reduced over ranks; with @p canopy_water the
+     *         evaporation is the soil's
      */
     StepSums step (int lev, const amrex::MultiFab& t_s, amrex::MultiFab& q_s,
                    amrex::MultiFab& q_deep, amrex::MultiFab& t_deep,
@@ -116,7 +127,9 @@ public:
                    const amrex::iMultiFab* land_mask = nullptr,
                    const amrex::MultiFab* soil_ice = nullptr,
                    const amrex::MultiFab* c1 = nullptr,
-                   const amrex::MultiFab* ground_share = nullptr);
+                   const amrex::MultiFab* ground_share = nullptr,
+                   const amrex::MultiFab* canopy_water = nullptr,
+                   bool snow_direct = false);
 
     /** @brief The running totals (Total components) [kg/m^2], or nullptr. */
     [[nodiscard]] amrex::MultiFab* totals (int lev) noexcept {

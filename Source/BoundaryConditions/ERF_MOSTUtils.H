@@ -9,6 +9,9 @@
 #include <string>
 #include "ERF_Constants.H"
 
+/** Factor of w* in the wind (Beljaars 1995, QJRMS). */
+inline constexpr amrex::Real most_bjr_beta = amrex::Real(1.2);
+
 /**
  * Structure of plain old data relevant to MOST BCs
  */
@@ -32,7 +35,7 @@ public:
     amrex::Real Ch{amrex::Real(0.001)};
     amrex::Real Cq{amrex::Real(0.001)};
 
-    const amrex::Real Bjr_beta = amrex::Real(1.2); // Empirical parameter from Beljaars 1995 QJRMS
+    const amrex::Real Bjr_beta = most_bjr_beta; // Empirical parameter from Beljaars 1995 QJRMS
 };
 
 
@@ -543,6 +546,32 @@ most_rib_resid (const similarity_funs& sfuns, amrex::Real C, amrex::Real Rib, am
     return zeta - Rib * CmPsim * CmPsim / CmPsih;
 }
 
+/** Largest magnitude of the bulk Richardson number of the prescribed-temperature kernels. */
+inline constexpr amrex::Real most_rib_lim = amrex::Real(4.0);
+
+/**
+ * Bulk Richardson number of the prescribed-temperature kernels, limited to +-most_rib_lim.
+ *
+ * @param[in] gravity acceleration of gravity [m/s^2]
+ * @param[in] zref    reference height [m]
+ * @param[in] t_mean  potential temperature at zref [K]
+ * @param[in] thv_a   virtual potential temperature at zref [K]
+ * @param[in] thv_s   virtual potential temperature of the surface [K]
+ * @param[in] wind    wind at zref, floored, with w* where it is used [m/s]
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+most_bulk_richardson (amrex::Real gravity, amrex::Real zref, amrex::Real t_mean,
+                      amrex::Real thv_a, amrex::Real thv_s, amrex::Real wind)
+{
+    // A local copy: amrex::min takes references, which CUDA cannot bind to a namespace constexpr
+    const amrex::Real lim = most_rib_lim;
+    const amrex::Real Rib = ( (gravity * zref) / t_mean ) *
+                            ( (thv_a - thv_s) / (wind * wind) );
+    return amrex::min(amrex::max(Rib, -lim), lim);
+}
+
 /**
  * Whether a root of most_rib_resid lies within delta of zeta.
  *
@@ -568,32 +597,25 @@ most_rib_zeta_is_root (const similarity_funs& sfuns, amrex::Real C, amrex::Real 
 }
 
 /**
- * Solve zeta = Rib (C - psi_m)^2 / (C - psi_h) of the prescribed-temperature kernels by
- * bracketing and bisection, with the Jimenez functions and the brackets of most_bracket.
+ * Find a root zeta = z/L of a residual by bracketing and bisection.
  *
- * The relaxed fixed-point iteration stalls where zeta - Rib F(zeta) nearly touches zero
- * without crossing it, which the Jimenez stable functions produce when z0 is comparable to or
- * above zref (C below about 1): each pass then moves zeta by about the tolerance. From zeta0
- * this steps, with doubling steps, in the direction the iteration moves until the residual
- * changes sign, and bisects that interval, so it returns the root the iteration was heading
- * to, or the next one past a near-touch. The first step is limited so that two nearby roots
- * are not stepped over together. The search stays within +-most_zeta_lim, and returns that
- * bound when no root lies inside it, as the prescribed-flux kernels bound zeta.
+ * From zeta0 this steps, with doubling steps, against the residual until it changes sign, and
+ * bisects that interval, so it returns the root a relaxed fixed-point iteration from zeta0
+ * heads to, or the next one past a near-touch. The first step is limited so that two nearby
+ * roots are not stepped over together. The search stays within +-most_zeta_lim, and returns
+ * that bound when no root lies inside it, as the prescribed-flux kernels bound zeta. A jump of
+ * the residual through zero is returned like a root.
  *
- * @param[in] sfuns similarity functions
- * @param[in] C     ln(zref/z0)
- * @param[in] Rib   bulk Richardson number
+ * @param[in] resid residual as a function of z/L, negative below the root and positive above
  * @param[in] zeta0 z/L to start from
  * @param[in] tol   width of the final interval
  */
+template <typename Residual>
 AMREX_GPU_HOST_DEVICE
 AMREX_FORCE_INLINE
 amrex::Real
-most_rib_zeta_bracketed (const similarity_funs& sfuns, amrex::Real C, amrex::Real Rib,
-                         amrex::Real zeta0, amrex::Real tol)
+most_zeta_bracketed (const Residual& resid, amrex::Real zeta0, amrex::Real tol)
 {
-    auto resid = [&] (amrex::Real zeta) { return most_rib_resid(sfuns, C, Rib, zeta); };
-
     amrex::Real a  = zeta0;
     amrex::Real ra = resid(a);
     if (ra == zero) { return a; }
@@ -642,6 +664,31 @@ most_rib_zeta_bracketed (const similarity_funs& sfuns, amrex::Real C, amrex::Rea
         ++n;
     }
     return myhalf * (a + b);
+}
+
+/**
+ * Solve zeta = Rib (C - psi_m)^2 / (C - psi_h) of the prescribed-temperature kernels by
+ * bracketing and bisection, with the Jimenez functions and the brackets of most_bracket
+ * (most_zeta_bracketed).
+ *
+ * The relaxed fixed-point iteration stalls where zeta - Rib F(zeta) nearly touches zero
+ * without crossing it, which the Jimenez stable functions produce when z0 is comparable to or
+ * above zref (C below about 1): each pass then moves zeta by about the tolerance.
+ *
+ * @param[in] sfuns similarity functions
+ * @param[in] C     ln(zref/z0)
+ * @param[in] Rib   bulk Richardson number
+ * @param[in] zeta0 z/L to start from
+ * @param[in] tol   width of the final interval
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+most_rib_zeta_bracketed (const similarity_funs& sfuns, amrex::Real C, amrex::Real Rib,
+                         amrex::Real zeta0, amrex::Real tol)
+{
+    auto resid = [&] (amrex::Real zeta) { return most_rib_resid(sfuns, C, Rib, zeta); };
+    return most_zeta_bracketed(resid, zeta0, tol);
 }
 
 /**
@@ -1003,6 +1050,61 @@ bound_inverted_roughness (amrex::Real z0, amrex::Real zref) noexcept
     const amrex::Real z0_lo = inverted_roughness_lo;
     const amrex::Real z0_hi = amrex::min(amrex::Real(1.5), amrex::Real(0.5) * zref);
     return amrex::min(amrex::max(z0, z0_lo), z0_hi);
+}
+
+/**
+ * Friction velocity of the log law for given kinematic surface fluxes.
+ *
+ * Stable side: the similarity functions of the prescribed-flux kernels (ERF_MOSTStress.H), with
+ * z/L held at the same point as theirs. The downward flux a wind can carry, u*^3 z/L, has its
+ * maximum at the fold (similarity_funs::calc_zeta_fold); u* of a stronger flux is that of the
+ * fold, not the vanishing one of the branch beyond it. Unstable side: the functions
+ * Compute_roughness inverts.
+ *
+ * @param[in] sfuns similarity functions of the surface layer
+ * @param[in] zref  reference height for the wind speed
+ * @param[in] z0    roughness length
+ * @param[in] umm   horizontal wind speed magnitude at zref
+ * @param[in] thv   virtual potential temperature
+ * @param[in] bflux kinematic virtual potential temperature flux, positive upward
+ */
+AMREX_GPU_HOST_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+ustar_from_fluxes (const similarity_funs& sfuns,
+                   amrex::Real zref,
+                   amrex::Real z0,
+                   amrex::Real umm,
+                   amrex::Real thv,
+                   amrex::Real bflux)
+{
+    const amrex::Real U = amrex::max(umm, amrex::Real(0.1)); // the calm-air floor of ERF_MOSTStress.H
+    const amrex::Real C = std::log(zref / bound_inverted_roughness(z0, zref));
+    constexpr amrex::Real us_min = most_min_ustar; // a copy: max takes its arguments by reference
+    // z/L = b / u*^3
+    const amrex::Real b = -zref * KAPPA * CONST_GRAV * bflux / thv;
+    if (b > zero) {
+        const auto ustar_of = [&] (amrex::Real zeta) { return KAPPA * U / most_bracket(C, sfuns.calc_psi_m(zeta)); };
+        // u*^3 z/L rises with z/L up to the fold: bisect for the z/L that carries the flux
+        amrex::Real lo = zero;
+        amrex::Real hi = sfuns.calc_zeta_fold(C);
+        const amrex::Real us_fold = ustar_of(hi);
+        if (hi * us_fold*us_fold*us_fold <= b) { return amrex::max(us_fold, us_min); }
+        for (int n = 0; n < 40; ++n) {
+            const amrex::Real mid = myhalf * (lo + hi);
+            const amrex::Real us  = ustar_of(mid);
+            if (mid * us*us*us < b) { lo = mid; } else { hi = mid; }
+        }
+        return amrex::max(ustar_of(myhalf * (lo + hi)), us_min);
+    }
+    amrex::Real ustar = KAPPA * U / C;
+    for (int n = 0; n < 30; ++n) {
+        const amrex::Real us   = amrex::max(ustar, us_min);
+        const amrex::Real zeta = amrex::max(b / (us*us*us), amrex::Real(-10.0));
+        const amrex::Real next = KAPPA * U / amrex::max(C - sfuns.calc_psi_m2(zeta), amrex::Real(0.25)*C);
+        ustar = amrex::Real(0.5) * (ustar + next);
+    }
+    return amrex::max(ustar, us_min);
 }
 
 /**

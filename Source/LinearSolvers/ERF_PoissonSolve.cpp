@@ -263,9 +263,12 @@ void ERF::define_pi_upw_dir (int lev)
  * @param l_dt Time step used in the projection update
  * @param vars Conserved density and face-centered momenta to project
  * @param apply_if_drag With erf.if_implicit_projection, apply the implicit immersed drag
+ * @param qv_state Conserved state whose q_v = (rho q_v) / rho the drift of a moist
+ *                 pseudo-incompressible level takes (the stage's old state: in a stage the
+ *                 moisture of vars is updated after the projection)
  */
 void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFab>& mom_mf,
-                           bool apply_if_drag)
+                           bool apply_if_drag, const MultiFab* qv_state)
 {
     BL_PROFILE("ERF::project_momenta()");
     Real l_dt = static_cast<Real>(l_dt_d);
@@ -307,52 +310,13 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
     // If at lev > 0 we must first fill the momenta at the c/f interface with interpolated coarse values
     //
     if (lev > 0) {
-        // The coarse/fine fill below also sets the fine faces that lie on a non-periodic domain
-        // face (its band is built from the complement of the fine grids, which includes the cells
-        // outside the domain).  On an inflow face the normal momentum is a boundary condition, not
-        // a coarse/fine value: the projection keeps it (homogeneous Neumann for phi) and every
-        // other fill puts the boundary value back, so the momentum the projection balances must be
-        // that value too.  Keep it across the fill.
-        // (x faces: dir 0, y faces: dir 1; domain_bc_type holds the low faces in 0-2, the high ones in 3-5)
-        const Box& domain = Geom(lev).Domain();
-        Array<MultiFab,2> mom_bc;
-        Array<Array<bool,2>,2> is_inflow; // [dir][side], side 0 low, 1 high
-        Array<bool,2> has_inflow;
-        for (int dir = 0; dir < 2; ++dir) {
-            is_inflow[dir][0] = (domain_bc_type[dir  ] == "Inflow");
-            is_inflow[dir][1] = (domain_bc_type[dir+3] == "Inflow");
-            has_inflow[dir] = (is_inflow[dir][0] || is_inflow[dir][1]);
-            if (has_inflow[dir]) {
-                const MultiFab& mom = mom_mf[IntVars::xmom+dir];
-                mom_bc[dir].define(mom.boxArray(), mom.DistributionMap(), 1, 0);
-                MultiFab::Copy(mom_bc[dir], mom, 0, 0, 1, 0);
-            }
-        }
-
+        // The fill keeps the level's own normal momentum on its non-periodic lateral domain faces
+        // (FillSetHorizontalMomentaCF): on an inflow face that is the boundary value the
+        // projection keeps (homogeneous Neumann for phi)
         set_cf_fill_options(lev, true);
         FillSetHorizontalMomentaCF(lev, l_time, mom_mf[IntVars::xmom], mom_mf[IntVars::ymom]);
         FillSetZMomentumCF(lev, l_time, mom_mf[IntVars::zmom]);
         set_cf_fill_options(lev, false);
-
-        for (int dir = 0; dir < 2; ++dir) {
-            if (!has_inflow[dir]) { continue; }
-            // The index of the domain face on each side
-            const Array<int,2> dom_face = {domain.smallEnd(dir), domain.bigEnd(dir)+1};
-            for (MFIter mfi(mom_mf[IntVars::xmom+dir]); mfi.isValid(); ++mfi) {
-                const Box& vbx = mfi.validbox();
-                const Array4<Real>& mom_arr = mom_mf[IntVars::xmom+dir].array(mfi);
-                const Array4<const Real>& bc_arr = mom_bc[dir].const_array(mfi);
-                for (int side = 0; side < 2; ++side) {
-                    // The index of the box's own face on that side
-                    const int box_face = (side == 0) ? vbx.smallEnd(dir) : vbx.bigEnd(dir);
-                    if (is_inflow[dir][side] && box_face == dom_face[side]) {
-                        ParallelFor(makeSlab(vbx,dir,dom_face[side]), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-                            mom_arr(i,j,k) = bc_arr(i,j,k);
-                        });
-                    }
-                }
-            }
-        }
     }
 
     // Make sure the solver only sees the levels over which we are solving
@@ -384,7 +348,9 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
 
     // ****************************************************************************
     // A pseudo-incompressible level projects m = beta (rho u) with beta = (rho0 theta0) / rho on
-    // each face, so that div(m) = div(rho0 theta0 u); it never assumes rho = rho0.  Since
+    // each face, so that div(m) = div(rho0 theta0 u); it never assumes rho = rho0.  With moisture,
+    // theta0 stands for the moist theta_m0 = theta0 (1 + R_v/R_d q_v0) here and below: the base
+    // state pressure p0 is that of rho0 theta_m0, so the constraint holds rho theta_m at it.  Since
     // (rho u) changes by -dt grad(phi), m changes by -dt beta grad(phi), and the constraint is
     // div(beta grad phi) = div(m*) / dt.  The same face values of beta are the coefficient of
     // the operator (through the face area factors of the terrain Poisson solver, or the b
@@ -394,6 +360,19 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
     // advective flux of (rho theta).
     // ****************************************************************************
     const bool l_pi = (solverChoice.compressibility_type[lev] == CompressibilityType::PseudoIncompressible);
+    const int  pi_qv_comp = solverChoice.moisture_indices.qv;
+    const bool l_pi_moist = l_pi && (solverChoice.moisture_type != MoistureType::None) && (pi_qv_comp >= 0);
+    // rho0 theta0 -> rho0 theta_m0 = rho0 theta0 (1 + R_v/R_d q_v0), on all the cells of rt0
+    // (rt0 has the box array and distribution map of the base state bs)
+    auto pi_moist_factor = [] (MultiFab& rt0, const MultiFab& bs) {
+        for (MFIter mfi(rt0); mfi.isValid(); ++mfi) {
+            const Array4<      Real>& a = rt0.array(mfi);
+            const Array4<const Real>& b = bs.const_array(mfi);
+            ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                a(i,j,k) *= (one + RvoRd * b(i,j,k,BaseState::qv0_comp));
+            });
+        }
+    };
     Array<MultiFab,AMREX_SPACEDIM> pi_beta;
     // With erf.if_implicit_projection on a pseudo-incompressible level, the momenta, the area
     // factors and the correction carry sigma as well as pi_beta (below):
@@ -491,6 +470,7 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
         MultiFab rho0_theta0(base_state[lev].boxArray(), base_state[lev].DistributionMap(), 1, ng_b);
         MultiFab::Copy    (rho0_theta0, base_state[lev], BaseState::r0_comp , 0, 1, ng_b);
         MultiFab::Multiply(rho0_theta0, base_state[lev], BaseState::th0_comp, 0, 1, ng_b);
+        if (l_pi_moist) { pi_moist_factor(rho0_theta0, base_state[lev]); }
         if (solverChoice.terrain_type == TerrainType::EB) {
             MakeProjectionWeights(mom_mf[Vars::cons], rho0_theta0,
                                   mom_mf[IntVars::xmom], mom_mf[IntVars::ymom], mom_mf[IntVars::zmom],
@@ -519,6 +499,7 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
                 MultiFab crse_r0t0(base_state[lev-1].boxArray(), base_state[lev-1].DistributionMap(), 1, ng_bc);
                 MultiFab::Copy    (crse_r0t0, base_state[lev-1], BaseState::r0_comp , 0, 1, ng_bc);
                 MultiFab::Multiply(crse_r0t0, base_state[lev-1], BaseState::th0_comp, 0, 1, ng_bc);
+                if (l_pi_moist) { pi_moist_factor(crse_r0t0, base_state[lev-1]); }
                 MultiFab fine_r0t0(rho0_theta0.boxArray(), rho0_theta0.DistributionMap(), 1, ng_c);
                 Vector<MultiFab*> cmf = {&crse_r0t0};
                 Vector<MultiFab*> fmf = {&rho0_theta0};
@@ -586,7 +567,9 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
     // Q from the latest stage (pi_src) and c = erf.pi_drift_factor, which pulls back a departure
     // from rho0 theta0 that the lag of Q, processes outside the dynamics (microphysics) or the
     // coarse/fine coupling leave.  dt is the level's time step.  Not on an EB mesh, and not in
-    // the initial projection, which is given the density alone (S = 0).
+    // the initial projection, which is given the density alone (S = 0).  With moisture both are
+    // on rho theta_m = rho theta (1 + R_v/R_d q_v) (pi_src holds its tendency) and rho0 theta_m0,
+    // with q_v from qv_state, the stage's old state.
     // ****************************************************************************
     MultiFab pi_S;
     if (l_pi && solverChoice.terrain_type != TerrainType::EB &&
@@ -595,6 +578,7 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
         pi_S.define(grids[lev], dmap[lev], 1, 0);
         const Real c_drift = solverChoice.pi_drift_factor;
         const Real inv_dt  = (dt[lev] > 0.0) ? static_cast<Real>(1.0 / dt[lev]) : zero;
+        AMREX_ALWAYS_ASSERT(!l_pi_moist || (qv_state && qv_state->nComp() > pi_qv_comp));
         const bool have_Q  = pi_src[lev] && pi_src[lev]->boxArray() == grids[lev] &&
                              pi_src[lev]->DistributionMap() == dmap[lev];
 #ifdef _OPENMP
@@ -607,11 +591,17 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
             const Array4<const Real>& b_arr  = base_state[lev].const_array(mfi);
             const Array4<const Real>& dJ_arr = detJ_cc[lev]->const_array(mfi);
             const Array4<const Real>  q_arr  = have_Q ? pi_src[lev]->const_array(mfi) : Array4<const Real>{};
+            const Array4<const Real>  v_arr  = l_pi_moist ? qv_state->const_array(mfi) : Array4<const Real>{};
             ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
                 if (dJ_arr(i,j,k) <= zero) { s_arr(i,j,k) = zero; return; }
-                const Real rt0 = b_arr(i,j,k,BaseState::r0_comp) * b_arr(i,j,k,BaseState::th0_comp);
+                Real rt0 = b_arr(i,j,k,BaseState::r0_comp) * b_arr(i,j,k,BaseState::th0_comp);
+                Real rt  = c_arr(i,j,k,RhoTheta_comp);
+                if (l_pi_moist) {
+                    rt0 *= (one + RvoRd * b_arr(i,j,k,BaseState::qv0_comp));
+                    rt  *= (one + RvoRd * v_arr(i,j,k,pi_qv_comp) / v_arr(i,j,k,Rho_comp));
+                }
                 s_arr(i,j,k) = (have_Q ? q_arr(i,j,k) : zero)
-                             + c_drift * (c_arr(i,j,k,RhoTheta_comp) - rt0) * inv_dt;
+                             + c_drift * (rt - rt0) * inv_dt;
             });
         }
     }

@@ -54,7 +54,6 @@
 #include <ERF_InputSoundingData.H>
 #include <ERF_LargeScaleForcingData.H>
 #include <ERF_InputSpongeData.H>
-#include <ERF_SurfaceLayer.H>
 #include <ERF_Derive.H>
 #include <ERF_ReadBndryPlanes.H>
 #include <ERF_WriteBndryPlanes.H>
@@ -62,8 +61,6 @@
 #include <ERF_PhysBCFunct.H>
 #include <ERF_WallScalarBC.H>
 #include <ERF_FillPatcher.H>
-#include <ERF_SampleData.H>
-#include <ERF_StationSampler.H>
 #include <ERF_ObsNudging.H>
 #include <ERF_ForestDrag.H>
 #include <ERF_MassSource.H>
@@ -90,6 +87,7 @@
 #include "ERF_TwoStreamRadiation.H"
 #include "ERF_ForceRestoreRRTMGP.H"
 #include "ERF_WRFSurfaceFields.H"
+#include "ERF_MetgridLandUtils.H"
 #include "ERF_Plotfile2DCloudOptics.H"
 #include "ERF_Plotfile2DCloudyPBL.H"
 
@@ -123,6 +121,12 @@ using amrex::MPI_Comm;
 class MultiBlockContainer;
 #endif
 
+// Defined in BoundaryConditions/ERF_SurfaceLayer.H, which ERF.H does not need to include
+class SurfaceLayer;
+// Defined in IO/ERF_SampleData.H and IO/ERF_StationSampler.H, which ERF.H does not need to include
+struct LineSampler;
+struct PlaneSampler;
+class StationSampler;
 // Describes one component of a 2D plotfile; defined in
 // IO/ERF_Plotfile2DSampledLevel.H, which ERF.H does not need to include.
 namespace plotfile2d { struct Plotfile2DOutputDescriptor; }
@@ -236,7 +240,7 @@ public:
     // this returns true from level-0 allocation onward - including before the
     // first AdvanceRadiation, when the fluxes are still exactly zero. A caller
     // that needs "the lanes hold real radiation" must additionally know that a
-    // radiation step has run.
+    // radiation step has run (rad_fluxes_filled[lev]).
     //
     // RadiationType::Simple is excluded: it computes only a net upward LW flux,
     // not the (SW up, SW down, LW up, LW down) components, so its rad_fluxes
@@ -349,6 +353,13 @@ public:
     void ErrorEst (int lev, amrex::TagBoxArray& tags, amrex::Real time, int ngrow) override;
 
     void regrid (int lbase, amrex::Real time, bool initial = false) override;
+
+#ifdef ERF_USE_FIRE
+    //! Tag the rectangle that follows the fire (erf.fire.refine_margin), cut to the box within
+    bool tag_fire_box (int levc, amrex::TagBoxArray& tags, amrex::Real time, const amrex::Box& within);
+    //! Check the inputs of a fire coupled to finer levels against the grid's
+    void check_fire_refinement ();
+#endif
 
     // Fill mf (one component, one ghost cell) at level levc with the refinement field named
     //    field; returns whether its ghost cells were filled too
@@ -620,7 +631,7 @@ public:
     // at an anelastic or pseudo-incompressible level, or with erf.project_initial_velocity
     void project_initial_velocity (int lev, double time, double dt);
     void project_momenta (int lev, double l_time, double l_dt, amrex::Vector<amrex::MultiFab >& vars,
-                          bool apply_if_drag);
+                          bool apply_if_drag, const amrex::MultiFab* qv_state = nullptr);
 
     //! Face coefficients sigma = 1 / (1 + dt rate) of the implicit immersed drag in the projection
     //! (erf.if_implicit_projection); 1 on faces on the boundary of the level's grids
@@ -842,8 +853,10 @@ public:
 
     //! With erf.radiation.seb_surface_layer_uses_skin, hand the two-stream surface energy
     //! balance's skin temperature of level lev to the zlo surface layer before it
-    //! computes its fluxes
-    void set_surface_layer_skin (int lev);
+    //! computes its fluxes. dt_step is the step the force-restore update (and its canopy
+    //! water) will take with these fluxes, over which the wet leaves can give at most their
+    //! water (erf.radiation.seb_canopy_interception); 0 where no update follows: no limit.
+    void set_surface_layer_skin (int lev, amrex::Real dt_step);
 
     //! Start-up checks of the two-stream balance's coupling with the zlo surface layer:
     //! warnings for a scalar default the surface layer's flux replaces and for rotated
@@ -1133,6 +1146,18 @@ public:
                                    amrex::MultiFab& theta_m_before);
     void set_lagged_mp_heating (int lev, const amrex::MultiFab& cons, const double& dt_advance,
                                 const amrex::MultiFab& theta_m_before);
+
+    // Whether level lev previews the microphysical heating in its dycore: with
+    // erf.lagged_mp_heating, or on a moist pseudo-incompressible level (pi_mp_preview)
+    [[nodiscard]] bool mp_preview_at (int lev) const;
+    // A moist pseudo-incompressible level (not EB) previews the heating in its constraint:
+    // diagnosed from the flow in saturated cells, the lagged heating elsewhere
+    [[nodiscard]] bool pi_mp_preview (int lev) const;
+    // On such a level, add the preview to cc_src (rho theta) and keep in mp_preview the part the
+    // step's update applies
+    void add_pi_mp_preview (int lev, int nrk, amrex::Real dt_lev,
+                            const amrex::MultiFab& cons, const amrex::MultiFab& zvel,
+                            amrex::MultiFab& cc_src);
 
     // Set the surface precipitation accumulators of level lev under its finer level's
     // ground-touching patches to the average of the finer level's (TwoWay coupling)
@@ -1537,8 +1562,18 @@ public:
     // responsible for calling rebuild_base_state_from_wrfinput afterwards.
     void init_from_wrfinput (int lev, amrex::MultiFab& mf_PSFC, bool read_atmos_state = true);
     void init_from_metgrid  (int lev);
-    // Fill SLM's inputs from the land fields of a met_em file (see ERF_InitLandFromMetgrid.cpp)
-    void init_lsm_from_metgrid (int lev, const std::string& fname, const std::string& date);
+    // The land fields real.exe would write to wrfinput, built from a met_em file over this
+    // rank's columns at the level (see ERF_InitLandFromMetgrid.cpp)
+    metgrid_land::LandState build_land_state_from_metgrid (int lev, const std::string& fname,
+                                                           const std::string& date);
+    // Fill SLM's inputs from the land fields of a met_em file, and return those fields
+    // (see ERF_InitLandFromMetgrid.cpp)
+    metgrid_land::LandState init_lsm_from_metgrid (int lev, const std::string& fname,
+                                                   const std::string& date);
+    // The skin temperature (tsk_lev) of each met_em time as real.exe and WRF set it, from the
+    // land state of the start time (see ERF_InitLandFromMetgrid.cpp)
+    void set_tsk_from_metgrid_land (int lev, const metgrid_land::LandState& state0,
+                                    const amrex::Vector<std::string>& dates);
     void init_from_ncfile   (int lev);
 
     // Rebuild the WRF base state on the grids of base_state_mf at this level, using the
@@ -1928,6 +1963,17 @@ private:
     // advance a single level for a single time step
     void Advance (int lev, double time, double dt_lev, int iteration, int ncycle);
 
+    // erf.advance_atmosphere = false: the step of a level whose state is held
+    void AdvanceWithoutAtmosphere (int lev, double time, double dt_lev);
+
+    // erf.advance_atmosphere = false: abort on the options a held atmosphere cannot serve
+    void CheckAdvanceAtmosphere () const;
+
+#ifdef ERF_USE_FIRE
+    // advance the fire coupling within the step of level lev (ERF::Advance)
+    void AdvanceFireCoupler (int lev, double time, double dt_lev);
+#endif
+
     //! Initialize HSE
     void initHSE ();
     void initHSE (int lev);
@@ -1958,6 +2004,9 @@ private:
 
     // a wrapper for estTimeStep()
     void ComputeDt (int step = -1, double cur_time_d = 0.0);
+
+    // the level 0 time step limited by stop_time (ComputeDt)
+    [[nodiscard]] double ClampDtToStopTime (double dt_0, double cur_time_d) const;
 
     // get plotfile name
     [[nodiscard]] std::string PlotFileName (int lev) const;
@@ -2169,6 +2218,15 @@ private:
     // (using int instead of bool to avoid the std::vector<bool> specialization)
     amrex::Vector<int> rad_interp_from_coarse_pending;
 
+    // Whether rad_fluxes[lev] holds fluxes a radiation call of this run computed, on the
+    // level's present life: 0 from the start or restart of the run (the fluxes are not in the
+    // checkpoint) and from the creation of the level. advance_radiation sets it to 1 when the
+    // model computes the level's fluxes (not on a call between two of erf.rad_freq_in_steps)
+    // and to the parent's value when it interpolates them from the parent. A regrid that
+    // keeps the level keeps it: the fluxes are carried onto the new grids. The structure
+    // coupling hands the fluxes to a model only then (StructureStep::radiation).
+    amrex::Vector<int> rad_fluxes_filled;
+
     // keep track of old time, new time, and time step at each level
     amrex::Vector<double> t_new;
     amrex::Vector<double> t_old;
@@ -2227,6 +2285,10 @@ private:
     // The last step's microphysical heating as a (rho theta) tendency, added to the slow RHS
     // of this step and removed before the microphysics (erf.lagged_mp_heating)
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_heating;
+    // On a moist pseudo-incompressible level: the previewed heating the step's update applied
+    // (the stage previews weighted as the RK2 or MidPoint update weights the stage RHS), which
+    // remove_lagged_mp_heating takes back out
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> mp_preview;
     amrex::Vector<amrex::MultiFab> avg_xmom;
     amrex::Vector<amrex::MultiFab> avg_ymom;
     amrex::Vector<amrex::MultiFab> avg_zmom;
@@ -2986,6 +3048,33 @@ private:
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> mf_PSFC;
 
+    // erf.regrid_keep_file_maps: the time-independent fields a level read from its own init file
+    //    (erf.nc_init_file_<lev>), kept over all of the file's region from the level's first regrid
+    //    on. RemakeLevel fills the cells a regrid adds from them rather than from the coarser
+    //    level. The level must start on the whole of the file's region. A checkpoint holds them once
+    //    they are kept (Level_<lev>/FileMap_*), so a restart may start on a smaller level.
+    bool regrid_keep_file_maps {false};
+    struct FileMaps {
+        bool saved = false;
+        std::unique_ptr<amrex::MultiFab> z_nd, psfc, lat, lon, sin_phi, cos_phi, sst, tsk;
+        amrex::Vector<std::unique_ptr<amrex::MultiFab>> mapfac;
+        std::unique_ptr<amrex::iMultiFab> lmask, underlying_lmask, land_type, soil_type;
+    };
+    amrex::Vector<FileMaps> file_maps;
+    void save_file_maps (int lev);
+    void write_file_maps (int lev, const std::string& checkpointname) const;
+    void restore_file_maps ();
+    [[nodiscard]] bool has_file_maps (int lev) const {
+        return lev < static_cast<int>(file_maps.size()) && file_maps[lev].saved;
+    }
+    //! Overwrite dst, where map covers it (ghost cells included), with map
+    template <class FAB>
+    void copy_file_map (amrex::FabArray<FAB>* dst, const amrex::FabArray<FAB>* map, int lev) const {
+        if (!dst || !map) { return; }
+        dst->ParallelCopy(*map, 0, 0, 1, map->nGrowVect(), dst->nGrowVect(), geom[lev].periodicity());
+        dst->FillBoundary(geom[lev].periodicity());
+    }
+
     // 2D BndryRegister output (for ingestion in AMR-Wind)
     static int         output_bndry_planes;
     static int         bndry_output_planes_interval;
@@ -3315,20 +3404,20 @@ private:
     // Elapsed time [s] before which the line and plane samplers write nothing
     double line_sampling_start_time = 0.0;
     double plane_sampling_start_time = 0.0;
-    std::unique_ptr<LineSampler> line_sampler = nullptr;
+    std::unique_ptr<LineSampler> line_sampler;
     // erf.sample_line / erf.sample_line_real: full-depth columns on level 0, written to logs
     // at the cadence of the other logs (erf.sum_interval / erf.sum_per)
-    std::unique_ptr<LineSampler> sample_line_sampler = nullptr;
+    std::unique_ptr<LineSampler> sample_line_sampler;
     // erf.sample_point / _real / _latlon: single cells, written to logs at the same cadence
-    std::unique_ptr<LineSampler> sample_point_sampler = nullptr;
-    std::unique_ptr<PlaneSampler> plane_sampler = nullptr;
+    std::unique_ptr<LineSampler> sample_point_sampler;
+    std::unique_ptr<PlaneSampler> plane_sampler;
 
     // Station time-series output
     int station_sampling_interval = -1;
     amrex::Real station_sampling_per = -one;
     // Elapsed time [s] before which no station row is written
     double station_sampling_start_time = 0.0;
-    std::unique_ptr<StationSampler> station_sampler = nullptr;
+    std::unique_ptr<StationSampler> station_sampler;
     // The 3D and 2D plot variables the stations need, in the order the fill
     // routines produce their components
     amrex::Vector<std::string> station_vars_3d;

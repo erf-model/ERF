@@ -10,102 +10,9 @@
 #include "ERF_Utils.H"
 #include "ERF_EB.H"
 #include <ERF_EBSlopes.H>
+#include "ERF_GradPStencils.H"
 
 using namespace amrex;
-
-/**
- * Vertical derivative of a cell-centered quantity, taken with respect to physical
- * height.  Centered in the interior of the domain, one-sided at the bottom and top.
- *
- * @param[in] i x-index
- * @param[in] j y-index
- * @param[in] k z-index
- * @param[in] klo lowest k index of the domain
- * @param[in] khi highest k index of the domain
- * @param[in] q_arr cell-centered quantity to differentiate
- * @param[in] z_cc_arr physical height at cell centers
- * @return dq/dz at (i,j,k)
- */
-AMREX_GPU_DEVICE
-AMREX_FORCE_INLINE
-Real
-dqdz_cc (int i, int j, int k,
-         int klo, int khi,
-         const Array4<const Real>& q_arr,
-         const Array4<const Real>& z_cc_arr)
-{
-    int km = (k == klo) ? k : k-1;
-    int kp = (k == khi) ? k : k+1;
-    if (kp == km) { return zero; }
-    return (q_arr(i,j,kp) - q_arr(i,j,km)) / (z_cc_arr(i,j,kp) - z_cc_arr(i,j,km));
-}
-
-/**
- * Second-order one-sided vertical derivative of a cell-centered quantity at the bottom
- * (sgn = 1) or top (sgn = -1) cell center, taken with respect to physical height from
- * the quadratic through cells k, k+sgn and k+2*sgn.
- *
- * @param[in] i x-index
- * @param[in] j y-index
- * @param[in] k z-index of the bottom or top cell
- * @param[in] sgn 1 at the bottom of the domain, -1 at the top
- * @param[in] q_arr cell-centered quantity to differentiate
- * @param[in] z_cc_arr physical height at cell centers
- * @return dq/dz at (i,j,k)
- */
-AMREX_GPU_DEVICE
-AMREX_FORCE_INLINE
-Real
-dqdz_cc_onesided (int i, int j, int k, int sgn,
-                  const Array4<const Real>& q_arr,
-                  const Array4<const Real>& z_cc_arr)
-{
-    Real a = z_cc_arr(i,j,k+  sgn) - z_cc_arr(i,j,k);
-    Real b = z_cc_arr(i,j,k+2*sgn) - z_cc_arr(i,j,k);
-    return - (a + b) / (a * b)       * q_arr(i,j,k      )
-           +  b      / (a * (b - a)) * q_arr(i,j,k+  sgn)
-           -  a      / (b * (b - a)) * q_arr(i,j,k+2*sgn);
-}
-
-/**
- * Non-hydrostatic residual of the vertical pressure gradient, dp'/dz + g rho', brought to
- * the cell center.  On each w-face this residual is exactly gpz + buoyancy as the dycore
- * forms them (with buoyancy_rhopert), so it vanishes wherever the w-equation sees no net
- * vertical force.  In the interior the two face values are combined with the same
- * Delta z weighting that the centered difference of ChainRule implies; at the bottom
- * and top the single interior face is used.
- *
- * @param[in] i x-index
- * @param[in] j y-index
- * @param[in] k z-index
- * @param[in] klo lowest k index of the domain
- * @param[in] khi highest k index of the domain
- * @param[in] grav magnitude of gravity
- * @param[in] p_arr perturbational pressure
- * @param[in] rp_arr perturbational density
- * @param[in] z_cc_arr physical height at cell centers
- * @return dp'/dz + g rho' at (i,j,k)
- */
-AMREX_GPU_DEVICE
-AMREX_FORCE_INLINE
-Real
-nonhydro_residual_cc (int i, int j, int k,
-                      int klo, int khi,
-                      const Real grav,
-                      const Array4<const Real>& p_arr,
-                      const Array4<const Real>& rp_arr,
-                      const Array4<const Real>& z_cc_arr)
-{
-    int km = (k == klo) ? k : k-1;
-    int kp = (k == khi) ? k : k+1;
-    if (kp == km) { return zero; }
-    Real dz_lo = z_cc_arr(i,j,k ) - z_cc_arr(i,j,km);
-    Real dz_hi = z_cc_arr(i,j,kp) - z_cc_arr(i,j,k );
-    Real wtd_rhopert = dz_hi * (rp_arr(i,j,kp) + rp_arr(i,j,k ))
-                     + dz_lo * (rp_arr(i,j,k ) + rp_arr(i,j,km));
-    return ( (p_arr(i,j,kp) - p_arr(i,j,km)) + myhalf * grav * wtd_rhopert )
-           / (z_cc_arr(i,j,kp) - z_cc_arr(i,j,km));
-}
 
 /**
  * Fill p from the equation of state, p(rho theta, qv), on the valid cells and up to
@@ -118,7 +25,7 @@ nonhydro_residual_cc (int i, int j, int k,
  * @param[in]  domain_klo   lowest k index of the domain at this level
  */
 void fill_pressure_from_eos (const MultiFab& cons,
-                             MultiFab& p,
+                             MultiFab& p_mf,
                              int ngrow,
                              bool use_moisture,
                              int domain_klo)
@@ -134,11 +41,11 @@ void fill_pressure_from_eos (const MultiFab& cons,
 
         if (gbx.smallEnd(2) < domain_klo) gbx.setSmall(2,domain_klo);
         const Array4<const Real>& cell_data = cons.const_array(mfi);
-        const Array4<      Real>& pp_arr = p.array(mfi);
+        const Array4<      Real>& p_arr = p_mf.array(mfi);
         ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             Real qv_for_p = (use_moisture) ? cell_data(i,j,k,RhoQ1_comp)/cell_data(i,j,k,Rho_comp) : zero;
-            pp_arr(i,j,k) = getPgivenRTh(cell_data(i,j,k,RhoTheta_comp),qv_for_p);
+            p_arr(i,j,k) = getPgivenRTh(cell_data(i,j,k,RhoTheta_comp),qv_for_p);
         });
     }
 }
@@ -196,8 +103,9 @@ void make_gradp_pert (int level,
                 "gradp_type HydrostaticHybrid is not implemented for EB");
         }
 
+        // Temporary for total pressure and perturbational pressure
         const int ngrow = (l_eb_terrain) ? 3 : 1;
-        MultiFab p(S_data[Vars::cons].boxArray(), S_data[Vars::cons].DistributionMap(), 1, ngrow);
+        MultiFab p_mf(S_data[Vars::cons].boxArray(), S_data[Vars::cons].DistributionMap(), 1, ngrow);
 
         MultiFab rhopert;
         if (l_need_rhopert) {
@@ -207,11 +115,11 @@ void make_gradp_pert (int level,
         // *****************************************************************************
         // Compute pressure
         // *****************************************************************************
-        fill_pressure_from_eos(S_data[Vars::cons], p, ngrow, l_use_moisture, domain_klo);
+        fill_pressure_from_eos(S_data[Vars::cons], p_mf, ngrow, l_use_moisture, domain_klo);
 
         // If we want to use the full pressure in the lateral gradients, call compute_gradp_xy here
         if (solverChoice.gradp_type == GradpType::ChainRule && !l_use_pert_pres) {
-            compute_gradp_xy(p,geom,z_phys_cc,mapfac,ebfact,gradp,solverChoice);
+            compute_gradp_xy(p_mf, geom, z_phys_cc, mapfac, ebfact, gradp, solverChoice);
         }
 
         // *****************************************************************************
@@ -233,7 +141,7 @@ void make_gradp_pert (int level,
 
             if (gbx.smallEnd(2) < domain_klo) gbx.setSmall(2,domain_klo);
             const Array4<const Real>& base_arr = base_state.const_array(mfi);
-            const Array4<      Real>& pp_arr = p.array(mfi);
+            const Array4<      Real>& pp_arr   = p_mf.array(mfi);
             ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
                 pp_arr(i,j,k) -= base_arr(i,j,k,BaseState::p0_comp);
@@ -255,16 +163,16 @@ void make_gradp_pert (int level,
 
         // If we want to use the perturbational pressure in the lateral gradients, call compute_gradp_xy here
         if (solverChoice.gradp_type == GradpType::ChainRule && l_use_pert_pres) {
-            compute_gradp_xy(p,geom,z_phys_cc,mapfac,ebfact,gradp,solverChoice);
+            compute_gradp_xy(p_mf, geom, z_phys_cc, mapfac, ebfact, gradp, solverChoice);
         }
 
         // HydrostaticHybrid replaces the lateral gradients only; gpz is computed below
         //    exactly as it is for ChainRule
         if (l_need_rhopert) {
-            compute_gradp_hse(p,rhopert,geom,z_phys_cc,mapfac,gradp,solverChoice);
+            compute_gradp_hse(p_mf, rhopert, geom, z_phys_cc, mapfac, gradp, solverChoice);
         }
 
-        compute_gradp_z(p,geom,z_phys_cc,ebfact,gradp,solverChoice,
+        compute_gradp_z(p_mf, geom, z_phys_cc, ebfact, gradp, solverChoice,
                         solverChoice.zcc_vertical_metric(level), periodic_z);
 
     } // FullyCompressible
@@ -283,7 +191,7 @@ void make_gradp_pert (int level,
  */
 void
 compute_gradp (int lev,
-               const MultiFab& p,
+               const MultiFab& p_mf,
                const Geometry& geom,
                const MultiFab& z_phys_cc,
                Vector<std::unique_ptr<MultiFab>>& mapfac,
@@ -291,8 +199,8 @@ compute_gradp (int lev,
                Vector<MultiFab>& gradp,
                const SolverChoice& solverChoice)
 {
-    compute_gradp_xy(p,geom,z_phys_cc,mapfac,ebfact,gradp,solverChoice);
-    compute_gradp_z(p,geom,z_phys_cc,ebfact,gradp,solverChoice,solverChoice.zcc_vertical_metric(lev));
+    compute_gradp_xy(p_mf, geom, z_phys_cc, mapfac, ebfact, gradp, solverChoice);
+    compute_gradp_z(p_mf, geom, z_phys_cc, ebfact, gradp, solverChoice, solverChoice.zcc_vertical_metric(lev));
 }
 
 /**
@@ -306,7 +214,7 @@ compute_gradp (int lev,
  * @param[in] solverChoice Solver options.
  */
 void
-compute_gradp_xy (const MultiFab& p,
+compute_gradp_xy (const MultiFab& p_mf,
                   const Geometry& geom,
                   const MultiFab& z_phys_cc,
                   Vector<std::unique_ptr<MultiFab>>& mapfac,
@@ -332,7 +240,7 @@ compute_gradp_xy (const MultiFab& p,
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
-    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    for ( MFIter mfi(p_mf,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
@@ -340,7 +248,7 @@ compute_gradp_xy (const MultiFab& p,
         // Terrain metrics
         const Array4<const Real>& z_cc_arr = z_phys_cc.const_array(mfi);
 
-        const Array4<const Real>& p_arr = p.const_array(mfi);
+        const Array4<const Real>& p_arr = p_mf.const_array(mfi);
 
         const Array4<      Real>& gpx_arr = gradp[GpVars::gpx].array(mfi);
         const Array4<      Real>& gpy_arr = gradp[GpVars::gpy].array(mfi);
@@ -353,88 +261,16 @@ compute_gradp_xy (const MultiFab& p,
             ParallelFor(tbx, tby,
             [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
-                // Gradient in computational coordinates; the map factor is applied below
-                Real gpx = dxInv[0] * (p_arr(i,j,k) - p_arr(i-1,j,k));
-
-                if (l_use_terrain_fitted_coords) {
-                    Real met_h_xi = (z_cc_arr(i,j,k) - z_cc_arr(i-1,j,k)) * dxInv[0];
-
-                    Real dz_phys_hi, dz_phys_lo;
-                    Real gpz_lo, gpz_hi;
-                    // At the bottom and top, optionally a second-order one-sided difference,
-                    //    so that dp/dz is as accurate there as the centered difference is inside
-                    //    (with the two-point difference the error is first order and sits
-                    //    right at the ground)
-                    if (k==domain_klo && l_three_point) {
-                        gpz_hi  = dqdz_cc_onesided(i,j,k, 1,p_arr,z_cc_arr);
-                        gpz_lo  = dqdz_cc_onesided(i-1,j,k, 1,p_arr,z_cc_arr);
-                    } else if (k==domain_khi && l_three_point) {
-                        gpz_hi  = dqdz_cc_onesided(i,j,k,-1,p_arr,z_cc_arr);
-                        gpz_lo  = dqdz_cc_onesided(i-1,j,k,-1,p_arr,z_cc_arr);
-                    } else if (k==domain_klo) {
-                        dz_phys_hi = z_cc_arr(i  ,j,k+1) -   z_cc_arr(i  ,j,k  );
-                        dz_phys_lo = z_cc_arr(i-1,j,k+1) -   z_cc_arr(i-1,j,k  );
-                        gpz_hi  = (p_arr(i  ,j,k+1) - p_arr(i  ,j,k  )) / dz_phys_hi;
-                        gpz_lo  = (p_arr(i-1,j,k+1) - p_arr(i-1,j,k  )) / dz_phys_lo;
-                    } else if (k==domain_khi) {
-                        dz_phys_hi = z_cc_arr(i  ,j,k  ) -   z_cc_arr(i  ,j,k-1);
-                        dz_phys_lo = z_cc_arr(i-1,j,k  ) -   z_cc_arr(i-1,j,k-1);
-                        gpz_hi  = (p_arr(i  ,j,k  ) - p_arr(i  ,j,k-1)) / dz_phys_hi;
-                        gpz_lo  = (p_arr(i-1,j,k  ) - p_arr(i-1,j,k-1)) / dz_phys_lo;
-                    } else {
-                        dz_phys_hi = z_cc_arr(i  ,j,k+1) -   z_cc_arr(i  ,j,k-1);
-                        dz_phys_lo = z_cc_arr(i-1,j,k+1) -   z_cc_arr(i-1,j,k-1);
-                        gpz_hi  = (p_arr(i  ,j,k+1) - p_arr(i  ,j,k-1)) / dz_phys_hi;
-                        gpz_lo  = (p_arr(i-1,j,k+1) - p_arr(i-1,j,k-1)) / dz_phys_lo;
-                    }
-                    Real gpx_metric = met_h_xi * myhalf * (gpz_hi + gpz_lo);
-                    gpx -= gpx_metric;
-                }
-                gpx_arr(i,j,k) = gpx;
+                gpx_arr(i,j,k) = gradp_chainrule_face(i,j,k,1,0,dxInv[0],l_use_terrain_fitted_coords,
+                                                      l_three_point,domain_klo,domain_khi,p_arr,z_cc_arr);
 
                 // Apply the map factor; the stored gradp carries it
                 gpx_arr(i,j,k) *= mf_ux_arr(i,j,0);
             },
             [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
-                // Gradient in computational coordinates; the map factor is applied below
-                Real gpy = dxInv[1] * (p_arr(i,j,k) - p_arr(i,j-1,k));
-
-                if (l_use_terrain_fitted_coords) {
-                    Real met_h_eta = (z_cc_arr(i,j,k) - z_cc_arr(i,j-1,k)) * dxInv[1];
-
-                    Real dz_phys_hi, dz_phys_lo;
-                    Real gpz_lo, gpz_hi;
-                    // At the bottom and top, optionally a second-order one-sided difference,
-                    //    so that dp/dz is as accurate there as the centered difference is inside
-                    //    (with the two-point difference the error is first order and sits
-                    //    right at the ground)
-                    if (k==domain_klo && l_three_point) {
-                        gpz_hi  = dqdz_cc_onesided(i,j,k, 1,p_arr,z_cc_arr);
-                        gpz_lo  = dqdz_cc_onesided(i,j-1,k, 1,p_arr,z_cc_arr);
-                    } else if (k==domain_khi && l_three_point) {
-                        gpz_hi  = dqdz_cc_onesided(i,j,k,-1,p_arr,z_cc_arr);
-                        gpz_lo  = dqdz_cc_onesided(i,j-1,k,-1,p_arr,z_cc_arr);
-                    } else if (k==domain_klo) {
-                        dz_phys_hi = z_cc_arr(i,j  ,k+1) -   z_cc_arr(i,j  ,k  );
-                        dz_phys_lo = z_cc_arr(i,j-1,k+1) -   z_cc_arr(i,j-1,k  );
-                        gpz_hi  = (p_arr(i,j  ,k+1) - p_arr(i,j  ,k  )) / dz_phys_hi;
-                        gpz_lo  = (p_arr(i,j-1,k+1) - p_arr(i,j-1,k  )) / dz_phys_lo;
-                    } else if (k==domain_khi) {
-                        dz_phys_hi = z_cc_arr(i,j  ,k  ) -   z_cc_arr(i,j  ,k-1);
-                        dz_phys_lo = z_cc_arr(i,j-1,k  ) -   z_cc_arr(i,j-1,k-1);
-                        gpz_hi  = (p_arr(i,j  ,k  ) - p_arr(i,j  ,k-1)) / dz_phys_hi;
-                        gpz_lo  = (p_arr(i,j-1,k  ) - p_arr(i,j-1,k-1)) / dz_phys_lo;
-                    } else {
-                        dz_phys_hi = z_cc_arr(i,j  ,k+1) -   z_cc_arr(i,j  ,k-1);
-                        dz_phys_lo = z_cc_arr(i,j-1,k+1) -   z_cc_arr(i,j-1,k-1);
-                        gpz_hi  = (p_arr(i,j  ,k+1) - p_arr(i,j  ,k-1)) / dz_phys_hi;
-                        gpz_lo  = (p_arr(i,j-1,k+1) - p_arr(i,j-1,k-1)) / dz_phys_lo;
-                    }
-                    Real gpy_metric = met_h_eta * myhalf * (gpz_hi + gpz_lo);
-                    gpy -= gpy_metric;
-                }
-                gpy_arr(i,j,k) = gpy;
+                gpy_arr(i,j,k) = gradp_chainrule_face(i,j,k,0,1,dxInv[1],l_use_terrain_fitted_coords,
+                                                      l_three_point,domain_klo,domain_khi,p_arr,z_cc_arr);
 
                 // Apply the map factor; the stored gradp carries it
                 gpy_arr(i,j,k) *= mf_vy_arr(i,j,0);
@@ -606,7 +442,7 @@ compute_gradp_xy (const MultiFab& p,
  *                       ghost cells (SolverChoice::dycore_periodic_z of the level)
  */
 void
-compute_gradp_z (const MultiFab& p,
+compute_gradp_z (const MultiFab& p_mf,
                  const Geometry& geom,
                  const MultiFab& z_phys_cc,
                  const eb_& ebfact,
@@ -629,7 +465,7 @@ compute_gradp_z (const MultiFab& p,
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
-    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    for ( MFIter mfi(p_mf,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbz = mfi.nodaltilebox(2);
 
@@ -644,7 +480,7 @@ compute_gradp_z (const MultiFab& p,
         // Terrain metrics
         const Array4<const Real>& z_cc_arr = z_phys_cc.const_array(mfi);
 
-        const Array4<const Real>& p_arr = p.const_array(mfi);
+        const Array4<const Real>& p_arr = p_mf.const_array(mfi);
 
         const Array4<      Real>& gpz_arr = gradp[GpVars::gpz].array(mfi);
 
@@ -791,7 +627,7 @@ compute_gradp_z (const MultiFab& p,
  * @param[in] solverChoice Solver options.
  */
 void
-compute_gradp_hse (const MultiFab& p,
+compute_gradp_hse (const MultiFab& p_mf,
                    const MultiFab& rhopert,
                    const Geometry& geom,
                    const MultiFab& z_phys_cc,
@@ -813,7 +649,7 @@ compute_gradp_hse (const MultiFab& p,
 #ifdef _OPENMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
-    for ( MFIter mfi(p,TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    for ( MFIter mfi(p_mf,TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
@@ -821,7 +657,7 @@ compute_gradp_hse (const MultiFab& p,
         // Terrain metrics
         const Array4<const Real>& z_cc_arr = z_phys_cc.const_array(mfi);
 
-        const Array4<const Real>& p_arr  = p.const_array(mfi);
+        const Array4<const Real>& p_arr  = p_mf.const_array(mfi);
         const Array4<const Real>& rp_arr = rhopert.const_array(mfi);
 
         const Array4<      Real>& gpx_arr = gradp[GpVars::gpx].array(mfi);
@@ -833,51 +669,16 @@ compute_gradp_hse (const MultiFab& p,
         ParallelFor(tbx, tby,
         [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            // Gradient in computational coordinates; the map factor is applied below
-            Real gpx = dxInv[0] * (p_arr(i,j,k) - p_arr(i-1,j,k));
-
-            if (l_use_terrain_fitted_coords) {
-                Real met_h_xi = (z_cc_arr(i,j,k) - z_cc_arr(i-1,j,k)) * dxInv[0];
-                Real dz_int   = myhalf * (z_cc_arr(i,j,k) - z_cc_arr(i-1,j,k));
-
-                // rho' at the midpoint of each of the two extrapolation segments
-                Real rp_hi = rp_arr(i  ,j,k) - myhalf * dz_int * dqdz_cc(i  ,j,k,domain_klo,domain_khi,rp_arr,z_cc_arr);
-                Real rp_lo = rp_arr(i-1,j,k) + myhalf * dz_int * dqdz_cc(i-1,j,k,domain_klo,domain_khi,rp_arr,z_cc_arr);
-
-                // -dp'/dz in each column: the hydrostatic part plus the non-hydrostatic remainder
-                Real force_hi = l_grav * rp_hi - nonhydro_residual_cc(i  ,j,k,domain_klo,domain_khi,l_grav,p_arr,rp_arr,z_cc_arr);
-                Real force_lo = l_grav * rp_lo - nonhydro_residual_cc(i-1,j,k,domain_klo,domain_khi,l_grav,p_arr,rp_arr,z_cc_arr);
-
-                gpx += met_h_xi * myhalf * (force_hi + force_lo);
-            }
-            gpx_arr(i,j,k) = gpx;
-
-            // Apply the map factor; the stored gradp carries it
-            gpx_arr(i,j,k) *= mf_ux_arr(i,j,0);
+            // The map factor is applied here; the stored gradp carries it
+            gpx_arr(i,j,k) = gradp_hse_face(i,j,k,1,0,dxInv[0],l_use_terrain_fitted_coords,
+                                            domain_klo,domain_khi,l_grav,p_arr,rp_arr,z_cc_arr)
+                           * mf_ux_arr(i,j,0);
         },
         [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            // Gradient in computational coordinates; the map factor is applied below
-            Real gpy = dxInv[1] * (p_arr(i,j,k) - p_arr(i,j-1,k));
-
-            if (l_use_terrain_fitted_coords) {
-                Real met_h_eta = (z_cc_arr(i,j,k) - z_cc_arr(i,j-1,k)) * dxInv[1];
-                Real dz_int    = myhalf * (z_cc_arr(i,j,k) - z_cc_arr(i,j-1,k));
-
-                // rho' at the midpoint of each of the two extrapolation segments
-                Real rp_hi = rp_arr(i,j  ,k) - myhalf * dz_int * dqdz_cc(i,j  ,k,domain_klo,domain_khi,rp_arr,z_cc_arr);
-                Real rp_lo = rp_arr(i,j-1,k) + myhalf * dz_int * dqdz_cc(i,j-1,k,domain_klo,domain_khi,rp_arr,z_cc_arr);
-
-                // -dp'/dz in each column: the hydrostatic part plus the non-hydrostatic remainder
-                Real force_hi = l_grav * rp_hi - nonhydro_residual_cc(i,j  ,k,domain_klo,domain_khi,l_grav,p_arr,rp_arr,z_cc_arr);
-                Real force_lo = l_grav * rp_lo - nonhydro_residual_cc(i,j-1,k,domain_klo,domain_khi,l_grav,p_arr,rp_arr,z_cc_arr);
-
-                gpy += met_h_eta * myhalf * (force_hi + force_lo);
-            }
-            gpy_arr(i,j,k) = gpy;
-
-            // Apply the map factor; the stored gradp carries it
-            gpy_arr(i,j,k) *= mf_vy_arr(i,j,0);
+            gpy_arr(i,j,k) = gradp_hse_face(i,j,k,0,1,dxInv[1],l_use_terrain_fitted_coords,
+                                            domain_klo,domain_khi,l_grav,p_arr,rp_arr,z_cc_arr)
+                           * mf_vy_arr(i,j,0);
         });
     } // mfi
 }

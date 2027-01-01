@@ -111,7 +111,7 @@ On all three surfaces the force-restore balance comes within about 2 K of Noah-M
 come from Noah-MP's tables:
 
 - **The evaporation.** The tables above compare against Noah-MP with Jarvis stomata
-  (`CANOPY_STOMATAL_RESISTANCE_OPTION = 2`), the form the balance has. Noah-MP's default,
+  (`CANOPY_STOMATAL_RESISTANCE_OPTION = 2`), the form the balance has by default. Noah-MP's default,
   Ball-Berry (option 1), transpires much less on this day. The grass LE at 3.8 h, against
   each reference:
 
@@ -119,12 +119,18 @@ come from Noah-MP's tables:
   |---|---|
   | Force-restore, no moisture coupling (fixed surface mixing ratio)* | 322 |
   | Force-restore, soil-water factor alone* | 474 |
-  | Force-restore, resistances (this case) | 398 |
+  | Force-restore, resistances, Jarvis (this case) | 398 |
+  | Force-restore, resistances, Ball-Berry** | 82 |
+  | Force-restore, resistances, Ball-Berry, soil under the canopy** | 154 |
   | Noah-MP, Jarvis (option 2, this case) | 378 |
   | Noah-MP, Ball-Berry (option 1, the default) | 166.5 |
 
   \* From runs made while the coupling was developed, with the 0.1 m roughness of the earlier
   decks.
+
+  \*\* This case with `erf.radiation.seb_stomatal_resistance = ball_berry` (and
+  `erf.radiation.seb_soil_under_canopy = true`), on 1 rank to 4 h.
+  The Jarvis case run the same way gives 396.
 
   Without the coupling, ERF requires `erf.most.surf_moist` to equal the sounding's surface
   value, so the surface evaporates from a fixed mixing ratio. The soil-water factor alone
@@ -133,11 +139,43 @@ come from Noah-MP's tables:
   stomata. Against default Noah-MP (Ball-Berry: LE 166.5, H 282.5 W/m² and a skin of
   313.4 K) its LE is still 2.4 times higher. The agreement is with Noah-MP using the same
   canopy model, not with every Noah-MP configuration.
+
+  With Ball-Berry stomata in the balance too, against default Noah-MP at 3.8 h:
+
+  | Grassland, 3.8 h | Force-restore, Jarvis | Force-restore, Ball-Berry | Noah-MP, Ball-Berry |
+  |---|---|---|---|
+  | LE [W/m²] | 396 | 82 | 166.5 |
+  | H [W/m²] | 127 | 340 | 282.5 |
+  | Skin temperature [K] | 306.1 | 312.2 | 313.4 |
+
+  The skin and H come much closer, and LE goes from 2.4 times Noah-MP's to half of it. The other
+  half is mostly the soil under the canopy. A Noah-MP run at the same time gives 41 W/m² from the
+  leaves, 103 from the soil under them and 23 from the bare soil. The balance gives about 46 from
+  the leaves and 35 from the bare soil, and by default nothing from the soil under the leaves.
+
+  With `erf.radiation.seb_soil_under_canopy = true` that soil evaporates too, through the canopy
+  air it shares with the leaves (stem area index 1.12, the table's at the start):
+
+  | Grassland, 3.8 h | Force-restore, Ball-Berry | ... with soil under the canopy | Noah-MP, Ball-Berry |
+  |---|---|---|---|
+  | LE [W/m²] | 82 | 154 | 166.5 |
+  | of which from the soil [W/m²] | 35 | 109 | 126 |
+  | H [W/m²] | 340 | 291 | 282.5 |
+  | Skin temperature [K] | 312.2 | 310.8 | 313.4 |
+
+  LE comes within 8 % of Noah-MP's and H within 3 %. The skin, 1.2 K cooler than Noah-MP's
+  without the input, is 2.6 K cooler with it. With Jarvis stomata the input raises LE from 396 to
+  428 W/m², where Noah-MP with Jarvis stomata has 378, and lowers H from 127 to 108: there the
+  agreement is better without it. The force-restore
+  runs of this table and the one above it are on 1 rank.
 - **The roughness.** Over bare soil, with the 0.1 m of the earlier decks, the balance's
   surface sheds its heat far more easily than Noah-MP's 0.002 m soil: a skin 10.7 K cooler and
   30 % more H at the peak. With the tables' roughness the difference is about 2 K and 5 %.
 
-The balance has the Jarvis form only, which is why this case runs Noah-MP with option 2.
+The balance's default is the Jarvis form, which is why this case runs Noah-MP with option 2. For
+Ball-Berry in both, add `erf.radiation.seb_stomatal_resistance = ball_berry` to
+`inputs_force_restore` (and `erf.radiation.seb_soil_under_canopy = true` for the soil under the
+canopy) and set `CANOPY_STOMATAL_RESISTANCE_OPTION = 1` in `namelist.erf`.
 
 Both models now count the day of the year from 0, so they read the same table LAI, 2.23 at the
 start. The driver used to count from 1 and read 2.16 here; the flux and skin differences quoted

@@ -128,14 +128,15 @@ void advance_eulerian_level (EulerianMicrophysics& micro,
                              const int lev,
                              const SolverChoice& sc,
                              const Geometry& geom,
-                             MultiFab& cons)
+                             MultiFab& cons,
+                             const MultiFab* base_state = nullptr)
 {
     std::unique_ptr<MultiFab> z_phys_nd;
     std::unique_ptr<MultiFab> detJ_cc;
     const Real dt = Real(1.0);
     micro.Set_dzmin(lev, geom.CellSize(2));
     micro.Init(lev, cons, cons.boxArray(), geom, dt, z_phys_nd, detJ_cc);
-    micro.Update_Micro_Vars_Lev(lev, cons, nullptr);
+    micro.Update_Micro_Vars_Lev(lev, cons, base_state);
 
     amrex::Vector<amrex::Vector<MultiFab>> dummy_vars;
     amrex::Vector<std::unique_ptr<MultiFab>> dummy_z;
@@ -323,5 +324,69 @@ TEST(PerLevelShocCondensation, DefineWithoutSetCurrentLevelUsesLevelZeroOrGlobal
         SolverChoice sc = make_solver_choice(
             MoistureType::SatAdj, {PBLType::None, PBLType::NATIVE_SHOC});
         EXPECT_GT(run_satadj_and_return_rho_qc(sc), Real(1.0e-4));
+    }
+}
+
+// Motivation: theta must receive all of the latent heating, whether the level is compressible,
+// anelastic or pseudo-incompressible. The schemes heat at constant pressure (dT = L dq / c_p), so
+// theta must rise by L dq / (c_p pi), with pi from the pressure before the step (compressible) or
+// from the base state (the other two). Converting T back to theta at fixed density, which WSM6
+// used to do on compressible levels, keeps only about three quarters of it.
+TEST(CondensationHeating, ThetaGetsAllOfTheLatentHeat)
+{
+    [[maybe_unused]] ScopedParmParseString use_morr_cpp("erf", "use_morr_cpp_answer", "true");
+    [[maybe_unused]] ScopedParmParseString use_wsm6_cpp("erf", "use_wsm6_cpp_answer", "true");
+    [[maybe_unused]] ScopedParmParseString use_wdm6_cpp("erf", "use_wdm6_cpp_answer", "true");
+
+    struct SchemeSpec {
+        MoistureType mt;
+        int ncomp;
+        int ngrow;
+    };
+    const SchemeSpec schemes[] = {
+        {MoistureType::SatAdj,         RhoQ2_comp + 1,  1},
+        {MoistureType::SAM,            RhoQ6_comp + 1,  1},
+        {MoistureType::Kessler,        RhoQ3_comp + 1,  1},
+        {MoistureType::Morrison,       RhoQ11_comp + 1, 3},
+        {MoistureType::WSM6,           RhoQ6_comp + 1,  3},
+        {MoistureType::WDM6,           RhoQ11_comp + 1, 3}
+    };
+
+    const Geometry geom = make_unit_geometry();
+    const BoxArray ba(geom.Domain());
+    const DistributionMapping dm(ba);
+
+    for (const auto mode : {CompressibilityType::FullyCompressible,
+                            CompressibilityType::Anelastic,
+                            CompressibilityType::PseudoIncompressible}) {
+    for (const auto& s : schemes) {
+        const std::string name = amrex::getEnumNameString(s.mt) + "_" + amrex::getEnumNameString(mode);
+        SCOPED_TRACE(name);
+        SolverChoice sc = make_solver_choice(s.mt, {PBLType::None});
+        sc.compressibility_type = {mode};
+        EulerianMicrophysics micro(1, s.mt);
+        micro.Define(0, sc);
+
+        MultiFab cons(ba, dm, s.ncomp, s.ngrow);
+        fill_supersaturated_state(cons);
+        MultiFab base_state(ba, dm, BaseState::num_comps, s.ngrow);
+        base_state.setVal(Real(0.0));
+        base_state.setVal(kPresPa, BaseState::p0_comp, 1, s.ngrow);
+        const Real rho = cons.max(Rho_comp);
+        const Real theta_before = cons.max(RhoTheta_comp) / rho;
+        const Real qv_before = cons.max(RhoQ1_comp) / rho;
+        advance_eulerian_level(micro, 0, sc, geom, cons,
+            (mode == CompressibilityType::FullyCompressible) ? nullptr : &base_state);
+
+        const Real condensed = qv_before - cons.max(RhoQ1_comp) / rho;
+        ASSERT_GT(condensed, Real(1.0e-4));
+        const Real exner = getExnergivenP(kPresPa, R_d / Cp_d);
+        const Real expected = lcond * condensed / (Cp_d * exner);
+        const Real actual = cons.max(RhoTheta_comp) / rho - theta_before;
+        // The schemes differ by a few percent in L(T) and in the vapor's share of c_p. The
+        // fixed-density conversion is about 25% low.
+        EXPECT_NEAR(actual / expected, Real(1.0), Real(0.05));
+        ::testing::Test::RecordProperty(name.c_str(), std::to_string(actual / expected).c_str());
+    }
     }
 }

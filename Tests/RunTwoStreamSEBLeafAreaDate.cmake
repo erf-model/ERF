@@ -13,7 +13,10 @@
 #              erf.radiation.seb_leaf_area_index set to that value ...
 #   stay       ... and differs from the step restarted with the old start_datetime;
 #   restart    the date leg checkpointed half-way and restarted: its last 2D plotfile
-#              equals the date leg's.
+#              equals the date leg's;
+#   under      the date leg with soil under the canopy, whose stem area index follows the date
+#              too, and
+#   under_restart   the same restarted half-way: equal last 2D plotfiles.
 include("${CMAKE_CURRENT_LIST_DIR}/MPILauncher.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ResolveExecutable.cmake")
 
@@ -79,7 +82,7 @@ function(padded out n)
 endfunction()
 
 file(REMOVE "${WORKING_DIRECTORY}/checker.log")
-foreach(leg date south two_level jump fixed stay restart)
+foreach(leg date south two_level jump fixed stay restart under under_restart)
     file(REMOVE_RECURSE "${WORKING_DIRECTORY}/${leg}")
     file(MAKE_DIRECTORY "${WORKING_DIRECTORY}/${leg}")
     file(COPY "${input_dir}/input_sounding" DESTINATION "${WORKING_DIRECTORY}/${leg}")
@@ -123,16 +126,28 @@ check(same --dir "${WORKING_DIRECTORY}/jump" --other "${WORKING_DIRECTORY}/fixed
 run_in(stay simulation.log ${half1} erf.restart=${chk})
 check(differ --dir "${WORKING_DIRECTORY}/jump" --other "${WORKING_DIRECTORY}/stay" --steps ${half1})
 
+# The last 2D plotfile of a restarted leg equals the straight one's.
+function(same_plotfile straight restarted)
+    execute_process(
+        COMMAND ${FCOMPARE} --abort_if_not_all_found
+                "${WORKING_DIRECTORY}/${straight}/plt2d${steps_p}"
+                "${WORKING_DIRECTORY}/${restarted}/plt2d${steps_p}"
+        WORKING_DIRECTORY "${WORKING_DIRECTORY}"
+        OUTPUT_FILE "${WORKING_DIRECTORY}/${restarted}/fcompare.log"
+        ERROR_FILE "${WORKING_DIRECTORY}/${restarted}/fcompare.log"
+        RESULT_VARIABLE fcompare_result)
+    if(NOT fcompare_result EQUAL 0)
+        file(READ "${WORKING_DIRECTORY}/${restarted}/fcompare.log" fcompare_output)
+        message(FATAL_ERROR "RunTwoStreamSEBLeafAreaDate.cmake: the plt2d${steps_p} of ${restarted} "
+                            "differs from ${straight}'s:\n${fcompare_output}")
+    endif()
+endfunction()
+
 run_in(restart restart.log ${STEPS} erf.restart=${chk})
-execute_process(
-    COMMAND ${FCOMPARE} --abort_if_not_all_found
-            "${WORKING_DIRECTORY}/date/plt2d${steps_p}" "${WORKING_DIRECTORY}/restart/plt2d${steps_p}"
-    WORKING_DIRECTORY "${WORKING_DIRECTORY}"
-    OUTPUT_FILE "${WORKING_DIRECTORY}/restart/fcompare.log"
-    ERROR_FILE "${WORKING_DIRECTORY}/restart/fcompare.log"
-    RESULT_VARIABLE fcompare_result)
-if(NOT fcompare_result EQUAL 0)
-    file(READ "${WORKING_DIRECTORY}/restart/fcompare.log" fcompare_output)
-    message(FATAL_ERROR "RunTwoStreamSEBLeafAreaDate.cmake: the restarted plt2d${steps_p} differs "
-                        "from the straight run's:\n${fcompare_output}")
-endif()
+same_plotfile(date restart)
+
+set(under erf.radiation.seb_soil_under_canopy=true
+    "erf.plot2d_vars_1=seb_leaf_area_index seb_canopy_resistance seb_lh seb_t_sfc seb_q_sfc q_surf seb_ground_evaporation_share")
+run_in(under simulation.log ${STEPS} ${under} erf.check_int=${half})
+run_in(under_restart restart.log ${STEPS} ${under} erf.restart=${WORKING_DIRECTORY}/under/chk${half_p})
+same_plotfile(under under_restart)

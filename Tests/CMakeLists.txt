@@ -45,8 +45,12 @@ if(ERF_ENABLE_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/check_two_stream_seb_hydrology.py")
   set(TWO_STREAM_SEB_SNOW_CHECKER
       "${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow/check_two_stream_seb_snow.py")
+  set(TWO_STREAM_SEB_SNOW_SUBLIMATION_CHECKER
+      "${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnowSublimation/check_two_stream_seb_snow_sublimation.py")
   set(TWO_STREAM_SEB_SOIL_ICE_CHECKER
       "${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilIce/check_two_stream_seb_soil_ice.py")
+  set(TWO_STREAM_SEB_CANOPY_WATER_CHECKER
+      "${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBCanopyWater/check_two_stream_seb_canopy_water.py")
   set(TWO_STREAM_SEB_LAND_MASK_CHECKER
       "${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLandMask/check_land_mask.py")
   set(TWO_STREAM_NOAHMP_LEVELS_CHECKER

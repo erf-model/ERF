@@ -9,9 +9,11 @@
 
 #include "ERF_DataStruct.H"
 #include "ERF_IndexDefines.H"
-#include "ERF_SurfaceLayer.H"
 #include "ERF_EB.H"
 #include "ERF_ScalarDiffusion.H"
+
+// Defined in BoundaryConditions/ERF_SurfaceLayer.H; only a pointer to it is used here
+class SurfaceLayer;
 
 /** \brief Add stress-divergence diffusion source terms to the momentum RHS. */
 void DiffusionSrcForMom (const amrex::Box& bxx, const amrex::Box& bxy, const amrex::Box& bxz,
@@ -142,6 +144,53 @@ void DiffusionSrcForState_N (const amrex::Box& bx, const amrex::Box& domain,
                              const amrex::Array4<const amrex::Real>& wall_face33 = amrex::Array4<const amrex::Real>{},
                              const amrex::Array4<const amrex::Real>& wall_hfx = amrex::Array4<const amrex::Real>{},
                              const amrex::Array4<const amrex::Real>& wall_qfx = amrex::Array4<const amrex::Real>{});
+
+/** \brief Advection and diffusion of scalars from one combined flux per face, on a grid with constant dz
+ * and no terrain (erf.combine_scalar_fluxes). */
+void AdvDiffSrcForScalars_N (const amrex::Box& bx, const amrex::Box& domain,
+                        const int start_comp, const int num_comp,
+                        const amrex::Array4<const amrex::Real>& avg_xmom,
+                        const amrex::Array4<const amrex::Real>& avg_ymom,
+                        const amrex::Array4<const amrex::Real>& avg_zmom,
+                        const amrex::Array4<const amrex::Real>& upw_x,
+                        const amrex::Array4<const amrex::Real>& upw_y,
+                        const amrex::Array4<const amrex::Real>& upw_z,
+                        const amrex::Array4<const amrex::Real>& u,
+                        const amrex::Array4<const amrex::Real>& v,
+                        const amrex::Array4<const amrex::Real>& cell_data,
+                        const amrex::Array4<const amrex::Real>& cell_prim,
+                        const amrex::Array4<amrex::Real>& cell_rhs,
+                        const amrex::GpuArray<const amrex::Array4<amrex::Real>, AMREX_SPACEDIM>& flx_arr,
+                        const amrex::Array4<amrex::Real>& xflux,
+                        const amrex::Array4<amrex::Real>& yflux,
+                        const amrex::Array4<amrex::Real>& zflux,
+                        const amrex::Array4<const amrex::Real>& detJ,
+                        const amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>& cellSizeInv,
+                        const amrex::Array4<const amrex::Real>& mf_mx,
+                        const amrex::Array4<const amrex::Real>& mf_ux,
+                        const amrex::Array4<const amrex::Real>& mf_vx,
+                        const amrex::Array4<const amrex::Real>& mf_my,
+                        const amrex::Array4<const amrex::Real>& mf_uy,
+                        const amrex::Array4<const amrex::Real>& mf_vy,
+                        const AdvType horiz_adv_type,
+                        const AdvType vert_adv_type,
+                        const amrex::Real horiz_upw_frac,
+                        const amrex::Real vert_upw_frac,
+                              amrex::Array4<amrex::Real>& hfx_x,
+                              amrex::Array4<amrex::Real>& hfx_y,
+                              amrex::Array4<amrex::Real>& hfx_z,
+                              amrex::Array4<amrex::Real>& qfx1_x,
+                              amrex::Array4<amrex::Real>& qfx1_y,
+                              amrex::Array4<amrex::Real>& qfx1_z,
+                              amrex::Array4<amrex::Real>& qfx2_z,
+                        const amrex::Array4<const amrex::Real>& mu_turb,
+                        const SolverChoice& solverChoice,
+                        const int level,
+                        const amrex::BCRec* bc_ptr_d,
+                        const amrex::BCRec* bc_ptr_h,
+                        const bool use_SurfLayer,
+                        const amrex::Vector<std::unique_ptr<SurfaceLayer>>& SurfLayer,
+                        const amrex::Real implicit_fac);
 
 /** \brief Native adapter for regular scalar diffusion on a vertically stretched grid. */
 void DiffusionSrcForState_S (const amrex::Box& bx, const amrex::Box& domain,

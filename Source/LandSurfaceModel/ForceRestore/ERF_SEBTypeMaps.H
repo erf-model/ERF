@@ -28,9 +28,11 @@
  *
  * Only the surface's moisture uses the maps: the wilting point, field capacity, porosity,
  * Clapp-Hornberger b and saturated matric potential of the bare-soil resistance and of the
- * pore air's relative humidity, and the canopy's RS, RSMAX, RGL, TOPT and HS. The
- * hydrology's porosity and field capacity, the vegetated fraction and the leaf area index
- * keep the values of the one category. The soil's surface heat capacity takes the soil map
+ * pore air's relative humidity, and the canopy's RS, RSMAX, RGL, TOPT and HS (with
+ * erf.radiation.seb_stomatal_resistance = ball_berry its VCMX25, MP and TMIN; with
+ * erf.radiation.seb_soil_under_canopy its HVT, CWPVT and Z0MVT). The
+ * hydrology's porosity and field capacity, the vegetated fraction and the leaf and stem area
+ * index keep the values of the one category. The soil's surface heat capacity takes the soil map
  * with erf.radiation.seb_heat_capacity_from_soil_water (porosity and quartz fraction of
  * each column's category), and otherwise is the one value of the run. C1 of the surface
  * water takes it with erf.radiation.seb_moisture_c1_from_soil (C1sat, porosity, wilting
@@ -63,13 +65,18 @@ struct SEBVegetationColumnParams
     amrex::Real t_opt = 0;   ///< TOPT optimum transpiration air temperature [K]
     amrex::Real hs = 0;      ///< HS vapor pressure deficit parameter [1/(kg/kg)]
     amrex::Real z0 = 0;      ///< Z0MVT momentum roughness length of the vegetation [m]
+    amrex::Real vcmax25 = 0; ///< VCMX25 maximum rate of carboxylation at 25 C [umol CO2/m^2/s]
+    amrex::Real slope = 0;   ///< MP slope of the conductance-photosynthesis relationship [1]
+    amrex::Real t_min = 0;   ///< TMIN minimum temperature for photosynthesis [K]
+    amrex::Real height = 0;  ///< HVT height of the canopy top [m]
+    amrex::Real wind_absorption = 0; ///< CWPVT canopy wind absorption parameter [1/m]
     int valid = 0;           ///< 1 when the category exists (1-20)
     int vegetated = 0;       ///< 1 when it has vegetation (LAI > 0 in some month; not 13, 15, 16, 17, 20)
 };
 
 /**
  * The parameters of every soil and land-use category, indexed by the category number (entry
- * 0 is an invalid category). About 2 KB in double precision: a kernel reads it through
+ * 0 is an invalid category). About 3 KB in double precision: a kernel reads it through
  * SEBTypeTablesOnDevice rather than capturing it, since SYCL devices may limit a kernel's
  * arguments to 2 KB.
  */
@@ -145,6 +152,25 @@ struct SEBTypeMaps
     //! columns), and a water column keeps the categories of the inputs. Null applies the
     //! maps in every column.
     const amrex::iMultiFab* land_mask = nullptr;
+};
+
+/**
+ * @brief What ForceRestoreLand::seb_surface_moisture needs for the water on the leaves
+ * (erf.radiation.seb_canopy_interception): the columns the canopy water step treats as
+ * without leaves, and the step. The two fields are the ones handed to
+ * ForceRestoreLand::step, so that the surface layer forms no wet-leaf flux where the
+ * step holds no water. The snow's own flux (erf.radiation.seb_snow_direct_sublimation)
+ * takes the same: the snow step holds no snow in those columns, and the snow gives at most
+ * what there is of it over the step.
+ */
+struct SEBLeafColumns
+{
+    const amrex::MultiFab* footprint = nullptr;   //!< building footprints (> 0.5: no leaves), or nullptr
+    const amrex::iMultiFab* land_mask = nullptr;  //!< the balance's land mask (0: water), or nullptr
+    //! The step [s] over which the leaves can give their water, or the snow sublimate; <= 0
+    //! or not finite: the evaporation of the water on the leaves and the sublimation of the
+    //! snow are not limited.
+    amrex::Real dt = amrex::Real(0.0);
 };
 
 /**

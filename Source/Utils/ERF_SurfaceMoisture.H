@@ -29,10 +29,31 @@ namespace erf_surface_moisture {
  * parameter HS [1/(kg/kg)], which canopy_resistance applies with the air's mixing ratio;
  * and the roughness length of the vegetation [m] (Noah-MP's Z0MVT of the land-use category),
  * which the snow's masking by the canopy takes (erf.radiation.seb_snow_canopy_masking,
- * ERF_ForceRestoreSnow.H). Absent pieces are a fraction of 0, a roughness length of 0,
- * resistances of no_flux_resistance (1e6 s/m), a relative humidity of 1 and an HS of 0.
- * With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
- * parameters differ from column to column.
+ * ERF_ForceRestoreSnow.H). With erf.radiation.seb_stomatal_resistance = ball_berry the canopy
+ * resistance needs the air's humidity inside its iteration, so the surface layer forms it
+ * whole (ERF_BallBerry.H) from the components LeafCapacity to LeafMinTemperature: the
+ * leaf's carboxylation rate at 25 C with its nitrogen and soil-water factors [umol/m^2/s],
+ * the slope MP, the absorbed light [W/m^2], the leaf area index and TMIN [K]; it writes
+ * the result into CanopyResistanceWithoutVPD, with an HS of 0. The five are 0 with the
+ * Jarvis form. With erf.radiation.seb_soil_under_canopy the vegetated fraction has soil
+ * under its leaves: UnderCanopyResistance is the aerodynamic resistance between that soil
+ * and the canopy air times u* [1] (ERF_CanopyAir.H), and 0 without. With
+ * erf.radiation.seb_canopy_interception the leaves hold water
+ * (ERF_ForceRestoreCanopyWater.H): WetLeafFraction is the fraction of them under a film of
+ * water, in [0, 1], no_wet_leaves (-1) in a column whose leaves can hold none (no canopy,
+ * no leaf area, water, a building footprint), and 0 without the reservoir;
+ * WetLeafWaterRate is that water over the step [kg/m^2/s], the most the wet leaves can
+ * give, or no_wet_leaf_limit (-1) where no step is known or there is no reservoir. With
+ * erf.radiation.seb_snow_direct_sublimation the snow-covered part of the column has a vapor
+ * flux of its own (snow_flux): SnowFraction is that part, in [0, 1], and 0 without the
+ * input, on a building footprint and on water; SnowFreeVegetationFraction is the vegetated
+ * fraction of the rest of the column, which is VegetationFraction unless
+ * erf.radiation.seb_snow_canopy_masking makes the two differ (ERF_ForceRestoreSnow.H); and
+ * SnowWaterRate is the snow water equivalent over the step [kg/m^2/s], the most the snow
+ * can give, or no_snow_limit (-1) where no step is known. Absent pieces are a
+ * fraction of 0, a roughness length of 0, resistances of no_flux_resistance (1e6 s/m), a
+ * relative humidity of 1 and an HS of 0. With erf.radiation.seb_soil_type_from_file and
+ * seb_vegetation_type_from_file the parameters differ from column to column.
  */
 enum Component : int {
     SoilFactor = 0,
@@ -42,8 +63,63 @@ enum Component : int {
     GroundRelativeHumidity,
     VaporDeficitParameter,
     VegetationRoughness,
+    LeafCapacity,
+    LeafSlope,
+    LeafLight,
+    LeafAreaIndex,
+    LeafMinTemperature,
+    UnderCanopyResistance,
+    WetLeafFraction,
+    WetLeafWaterRate,
+    SnowFraction,
+    SnowFreeVegetationFraction,
+    SnowWaterRate,
     NumComponents
 };
+
+/**
+ * What the surface layer hands back about the water on the leaves
+ * (erf.radiation.seb_canopy_interception), per column: E_r, the vapor flux of that water,
+ * is LeavesShare times the vapor flux of the step plus LeavesRemainder
+ * (WetLeafFluxes::wet_share and wet_remainder).
+ */
+enum LeavesFlux : int {
+    LeavesShare = 0,  ///< the leaves' share of the vapor flux [-]
+    LeavesRemainder,  ///< the part of E_r the share does not carry [kg/m^2/s]
+    NumLeavesFlux
+};
+
+/**
+ * What the surface layer hands back about the snow
+ * (erf.radiation.seb_snow_direct_sublimation), per column: E_n, the vapor flux of the
+ * snow-covered part, is SnowShare times the vapor flux of the step plus SnowRemainder
+ * (ground_share_of_fluxes and remainder_of_fluxes of snow_flux and the rest of the
+ * column's).
+ */
+enum SnowFlux : int {
+    SnowShare = 0,  ///< the snow's share of the vapor flux [-]
+    SnowRemainder,  ///< the part of E_n the share does not carry [kg/m^2/s]
+    NumSnowFlux
+};
+
+/**
+ * SnowWaterRate where the sublimation of the snow has no limit (no step is known yet).
+ * Used by value, as no_wet_leaves.
+ */
+inline constexpr amrex::Real no_snow_limit = amrex::Real(-1.0);
+
+/**
+ * WetLeafFraction of a column whose leaves can hold no water: the dry-leaf form applies.
+ * Use it by value (a comparison, a ternary); never hand it to amrex::min or amrex::max in
+ * device code, which take references.
+ */
+inline constexpr amrex::Real no_wet_leaves = amrex::Real(-1.0);
+
+/**
+ * WetLeafWaterRate where the evaporation of the water on the leaves has no limit (no
+ * step is known yet, or the column holds no reservoir). Used by value, as no_wet_leaves.
+ */
+inline constexpr amrex::Real no_wet_leaf_limit = amrex::Real(-1.0);
 
 /**
  * Surface mixing ratio of a surface with moisture availability beta: the saturation
@@ -111,63 +187,6 @@ canopy_resistance (const amrex::Real r_c_without_vpd,
 }
 
 /**
- * Aerodynamic resistance to the moisture flux between the surface and the reference
- * height [s/m]: max(ln(z_ref / z0) - psi_h, 1) / (kappa u*).
- *
- * This is the limited CmPsih of the surface layer's surface_temp kernel
- * (ERF_MOSTStress.H), which uses z0 for heat and moisture too. Its q* is
- * kappa (q_air - q_surf) / CmPsih, so the flux is u* q* = (q_air - q_surf) / r_a.
- * u* is floored at 1e-3 m/s.
- */
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-amrex::Real
-aerodynamic_resistance (const amrex::Real z_ref,
-                        const amrex::Real z0,
-                        const amrex::Real psi_h,
-                        const amrex::Real kappa,
-                        const amrex::Real u_star)
-{
-    const amrex::Real cm_psi_h = amrex::max(std::log(z_ref / z0) - psi_h, amrex::Real(1.0));
-    return cm_psi_h / (kappa * amrex::max(u_star, amrex::Real(1.0e-3)));
-}
-
-/**
- * The aerodynamic resistance [s/m] the surface layer's moisture flux sees over a land
- * column whose skin temperature the two-stream balance gives it.
- *
- * Skin coupling needs a prescribed surface temperature, so that flux comes from the surface_temp
- * kernel. Its stability function is Jimenez's psi_h2 at z_ref / L (calc_psi_h2), not
- * Businger-Dyer's psi_h, and it is limited as in aerodynamic_resistance.
- *
- * The resistance uses the last u* and Obukhov length L. Before the first flux, u* is
- * @p unset or non-finite, and a neutral first guess is used:
- * u* = kappa max(U, U_min) / max(ln(z_ref / z0), 1), with psi_h2 = 0.
- * An unset, non-finite or zero L also gives psi_h2 = 0.
- */
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-amrex::Real
-surface_layer_aerodynamic_resistance (const similarity_funs& sfuns,
-                                      const amrex::Real z_ref,
-                                      const amrex::Real z0,
-                                      const amrex::Real u_star,
-                                      const amrex::Real olen,
-                                      const amrex::Real wind,
-                                      const amrex::Real wind_min,
-                                      const amrex::Real kappa,
-                                      const amrex::Real unset)
-{
-    amrex::Real ustar = u_star;
-    amrex::Real psi_h = amrex::Real(0.0);
-    if (ustar == unset || !amrex::Math::isfinite(ustar)) {
-        ustar = kappa * amrex::max(wind, wind_min) /
-                amrex::max(std::log(z_ref / z0), amrex::Real(1.0));
-    } else if (olen != unset && amrex::Math::isfinite(olen) && olen != amrex::Real(0.0)) {
-        psi_h = sfuns.calc_psi_h2(z_ref / olen);
-    }
-    return aerodynamic_resistance(z_ref, z0, psi_h, kappa, ustar);
-}
-
-/**
  * Surface mixing ratio [kg/kg] of a surface whose vegetated fraction f_veg transpires
  * through a canopy resistance r_c from q_sat, and whose bare fraction evaporates through
  * a soil resistance r_soil from its pore air, rh_ground * q_sat (Noah-MP's bare ground),
@@ -198,12 +217,8 @@ two_source_surface_mixing_ratio (const amrex::Real r_a,
 }
 
 /**
- * The bare-soil share of the two-source flux of two_source_surface_mixing_ratio:
- *
- *   E_g / E = g / (g + c),  g = (1 - f_veg) (rh_ground q_sat - q_air) / (r_a + r_soil),
- *                           c = f_veg (q_sat - q_air) / (r_a + r_c),
- *
- * 1 without a canopy (f_veg = 0). The force-restore surface water takes C1 on this part of
+ * The soil's share g / (g + c) of a flux made of the soil's part g and the canopy's part c.
+ * The force-restore surface water takes C1 on this part of
  * the latent heat only (Noilhan and Planton 1989, Eq. 11). s E = g / (g + c) E is the
  * bare-soil flux, bounded as the total E (proportional to g + c) goes to zero; where the two
  * parts cancel (the soil takes up the vapor the canopy gives off) the ratio itself is
@@ -214,6 +229,79 @@ two_source_surface_mixing_ratio (const amrex::Real r_a,
  * which differs from g / (g + c) by a relative 1e-6 where |g + c| >= |g| + |c| / 1000 and is 0
  * where g + c = 0, and where neither part carries a flux. s is negative when the soil takes up
  * vapor while the canopy transpires, and above 1 when it takes up more than the net dew.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+ground_share_of_fluxes (const amrex::Real g, const amrex::Real c)
+{
+    const amrex::Real sum = g + c;
+    const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(g) + std::abs(c));
+    const amrex::Real den = sum * sum + eps * eps;
+    if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
+    const amrex::Real s = g * sum / den;
+    return amrex::Math::isfinite(s) ? s : amrex::Real(0.0);
+}
+
+/**
+ * The part of the flux @p part that ground_share_of_fluxes(part, rest) times the sum does
+ * not give, in the units of the two: with s the share and S = part + rest,
+ * part = s S + remainder_of_fluxes(part, rest) to rounding, for every pair of fluxes. With
+ * the regularization of ground_share_of_fluxes, s S = part S^2 / (S^2 + eps^2), so the
+ * remainder is part eps^2 / (S^2 + eps^2): a relative 1e-6 of part away from the
+ * cancellation and all of part where S = 0.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+remainder_of_fluxes (const amrex::Real part, const amrex::Real rest)
+{
+    const amrex::Real sum = part + rest;
+    const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(part) + std::abs(rest));
+    const amrex::Real den = sum * sum + eps * eps;
+    if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
+    const amrex::Real r = part * (eps * eps / den);
+    return amrex::Math::isfinite(r) ? r : amrex::Real(0.0);
+}
+
+/**
+ * The vapor flux of the snow-covered part of a column, divided by the air's density
+ * [kg/kg m/s], positive upward (erf.radiation.seb_snow_direct_sublimation):
+ *
+ *   E_n / rho = p_n (q_sat - q_air) / r_a,
+ *
+ * with p_n the snow-covered fraction of the column. The snow is a surface of ice in
+ * contact with the air: it gives vapor at the potential rate, through the aerodynamic
+ * resistance alone. No canopy resistance, soil resistance or soil-water factor applies to
+ * it. q_sat is the saturation mixing ratio the surface layer uses for the whole column
+ * (over liquid water, at the surface temperature). An upward flux is held to @p limit, the
+ * snow there is over the step and the air's density, so that the snow is not asked for
+ * more than it holds; the rest of the potential rate is not evaporated. A downward flux
+ * (q_sat < q_air) forms at the potential rate without a limit.
+ *
+ * @param[in] snow_fraction snow-covered fraction of the column, held in [0, 1]
+ * @param[in] limit         the largest upward flux [kg/kg m/s]; negative: no limit
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real
+snow_flux (const amrex::Real r_a,
+           const amrex::Real snow_fraction,
+           const amrex::Real q_sat,
+           const amrex::Real q_air,
+           const amrex::Real limit = no_snow_limit)
+{
+    const amrex::Real p = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), snow_fraction));
+    amrex::Real flux = p * (q_sat - q_air) / r_a;
+    if (limit >= amrex::Real(0.0) && flux > limit) { flux = limit; }
+    return flux;
+}
+
+/**
+ * The bare-soil share of the two-source flux of two_source_surface_mixing_ratio
+ * (ground_share_of_fluxes), with
+ *
+ *   g = (1 - f_veg) (rh_ground q_sat - q_air) / (r_a + r_soil),
+ *   c = f_veg (q_sat - q_air) / (r_a + r_c),
+ *
+ * 1 without a canopy (f_veg = 0).
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real
@@ -230,12 +318,103 @@ two_source_ground_share (const amrex::Real r_a,
     const amrex::Real rh = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), rh_ground));
     const amrex::Real g = (amrex::Real(1.0) - f) * (rh * q_sat - q_air) / (r_a + r_soil);
     const amrex::Real c = f * (q_sat - q_air) / (r_a + r_c);
-    const amrex::Real sum = g + c;
-    const amrex::Real eps = amrex::Real(1.0e-3) * (std::abs(g) + std::abs(c));
-    const amrex::Real den = sum * sum + eps * eps;
-    if (!amrex::Math::isfinite(den) || !(den > amrex::Real(0.0))) { return amrex::Real(0.0); }
-    const amrex::Real s = g * sum / den;
-    return amrex::Math::isfinite(s) ? s : amrex::Real(0.0);
+    return ground_share_of_fluxes(g, c);
+}
+
+/**
+ * The three vapor fluxes of a column whose leaves hold water, each divided by the air's
+ * density [kg/kg m/s], positive upward. Their sum times r_a plus q_air is the surface
+ * mixing ratio the surface layer takes.
+ */
+struct WetLeafFluxes
+{
+    amrex::Real ground; ///< bare soil, as in two_source_surface_mixing_ratio
+    amrex::Real dry;    ///< transpiration of the dry part of the leaves
+    amrex::Real wet;    ///< evaporation of the water on the leaves, or the dew onto them
+
+    /** The surface mixing ratio [kg/kg] whose flux through @p r_a is the sum of the three. */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real surface_mixing_ratio (const amrex::Real r_a, const amrex::Real q_air) const
+    {
+        return q_air + r_a * (ground + dry + wet);
+    }
+
+    /** The bare soil's share of the sum (ground_share_of_fluxes). */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real ground_share () const { return ground_share_of_fluxes(ground, dry + wet); }
+
+    /**
+     * The share of the sum that leaves or enters the water on the leaves
+     * (ground_share_of_fluxes). Where the leaves' flux and the rest nearly cancel (dry soil
+     * that takes up vapor beside evaporating wet leaves) the regularized share falls to 0
+     * with the sum, and wet_remainder() carries what it leaves out.
+     */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real wet_share () const { return ground_share_of_fluxes(wet, ground + dry); }
+
+    /**
+     * The part of the leaves' flux that wet_share() times the sum does not give
+     * [kg/kg m/s]: with s the share and S the sum, wet = s S + wet_remainder() to rounding,
+     * for every pair of fluxes (remainder_of_fluxes).
+     */
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real wet_remainder () const { return remainder_of_fluxes(wet, ground + dry); }
+};
+
+/**
+ * The fluxes of two_source_surface_mixing_ratio for leaves of which the fraction
+ * @p wet is under a film of water (Noilhan and Planton 1989, Eqs. 29-31;
+ * erf.radiation.seb_canopy_interception). With an upward flux (q_sat > q_air) the wet
+ * part evaporates at the potential rate and the rest transpires through r_c:
+ *
+ *   dry = f_veg (1 - wet) (q_sat - q_air) / (r_a + r_c),
+ *   wet = f_veg wet (q_sat - q_air) / r_a,
+ *
+ * which is the paper's Halstead coefficient h_v = (1 - wet) r_a / (r_a + r_c) + wet. With a
+ * downward flux (q_sat <= q_air) the leaves take dew at the potential rate, h_v = 1, and
+ * do not transpire:
+ *
+ *   dry = 0,  wet = f_veg (q_sat - q_air) / r_a.
+ *
+ * The bare soil is unchanged. With wet = 0 and an upward flux these are the fluxes of
+ * two_source_surface_mixing_ratio.
+ *
+ * The wet fraction is that of the water at the start of the step, and Eq. 32 gives a
+ * wet fraction of 0.01 for a reservoir at 1e-3 of its capacity. So that the leaves are
+ * not asked for more than they hold, the upward wet flux is held to @p wet_limit, the
+ * water on the leaves over the step and the air's density: the rest of the potential
+ * rate is not evaporated, by the leaves or by the soil.
+ *
+ * @param[in] wet       fraction of the leaves under water, held in [0, 1]
+ * @param[in] wet_limit the largest upward wet flux [kg/kg m/s]; negative: no limit
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+WetLeafFluxes
+two_source_fluxes_with_wet_leaves (const amrex::Real r_a,
+                                   const amrex::Real r_c,
+                                   const amrex::Real r_soil,
+                                   const amrex::Real f_veg,
+                                   const amrex::Real q_sat,
+                                   const amrex::Real rh_ground,
+                                   const amrex::Real q_air,
+                                   const amrex::Real wet,
+                                   const amrex::Real wet_limit = no_wet_leaf_limit)
+{
+    const amrex::Real f = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), f_veg));
+    const amrex::Real rh = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), rh_ground));
+    const amrex::Real d = amrex::max(amrex::Real(0.0), amrex::min(amrex::Real(1.0), wet));
+    const amrex::Real deficit = q_sat - q_air;
+    WetLeafFluxes out{};
+    out.ground = (amrex::Real(1.0) - f) * (rh * q_sat - q_air) / (r_a + r_soil);
+    if (deficit > amrex::Real(0.0)) {
+        out.dry = f * (amrex::Real(1.0) - d) * deficit / (r_a + r_c);
+        out.wet = f * d * deficit / r_a;
+        if (wet_limit >= amrex::Real(0.0) && out.wet > wet_limit) { out.wet = wet_limit; }
+    } else {
+        out.dry = amrex::Real(0.0);
+        out.wet = f * deficit / r_a;
+    }
+    return out;
 }
 
 } // namespace erf_surface_moisture

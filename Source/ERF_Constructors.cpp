@@ -7,6 +7,9 @@
 */
 
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
+#include "ERF_SampleData.H"
+#include "ERF_StationSampler.H"
 #include "ERF_Constants.H"
 #include "AMReX_buildInfo.H"
 #include "ERF_NoahMPGitHash.H"
@@ -519,6 +522,9 @@ ERF::ERF_shared ()
     }
 #endif
 
+    // erf.advance_atmosphere = false, now that the fire, flood and structure couplings exist
+    CheckAdvanceAtmosphere();
+
     native_shoc_driver.resize(nlevs_max);
     for (int lev = 0; lev <= max_level; ++lev) {
         if (solverChoice.turbChoice[lev].uses_native_shoc()) {
@@ -692,6 +698,7 @@ ERF::ERF_shared ()
     // Used in the fast substepping only
     lagged_delta_rt.resize(nlevs_max);
     mp_heating.resize(nlevs_max);
+    mp_preview.resize(nlevs_max);
     avg_xmom.resize(nlevs_max);
     avg_ymom.resize(nlevs_max);
     avg_zmom.resize(nlevs_max);

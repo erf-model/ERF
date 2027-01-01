@@ -3,6 +3,7 @@
  */
 #include <ERF_EOS.H>
 #include <ERF.H>
+#include <ERF_Container.H>
 #include <ERF_EpochTime.H>
 #include <ERF_PlotfileSelection.H>
 #include <AMReX_ParmParse.H>

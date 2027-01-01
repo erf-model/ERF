@@ -4,7 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <ERF_NoahMPSoilTable.H>
+#include <ERF_BallBerry.H>
 #include <ERF_SimplifiedSEB.H>
+#include <ERF_SkinMoistureFlux.H>
 #include <ERF_SurfaceMoisture.H>
 #include <ERF_NoahMPVegetationTable.H>
 
@@ -109,6 +111,46 @@ TEST(SEBSoilMoisture, CanopyResistanceFollowsJarvis)
               Real(1.0e6));
 }
 
+// Reference values from Noah-MP's own routine (ResistanceCanopyStomataBallBerry of
+// Submodules/Noah-MP at abb2a34, compiled alone in double precision with the MODIS table's
+// constants, foliage nitrogen 1 % and a leaf boundary layer of 30 s/m).
+TEST(SEBSoilMoisture, BallBerryLeafMatchesNoahMP)
+{
+    using namespace erf_ball_berry;
+    struct Case { double par, t_leaf, t_air, p, rh, soil, vcmax25, slope, t_min, expected; };
+    const Case cases[] = {
+        {241.0, 310.0, 301.0, 1.0e5, 0.35, 0.45, 40.0, 9.0, 273.0, 2060.0123700349},  // hot, dry air
+        { 15.0, 295.0, 293.0, 1.0e5, 0.70, 1.00, 40.0, 9.0, 273.0,  701.8910825968},  // limited by light
+        {200.0, 298.0, 296.0, 9.0e4, 0.60, 1.00, 80.0, 9.0, 273.0,  143.1947029610},  // cropland, moist
+        {200.0, 313.0, 303.0, 1.0e5, 0.10, 0.80, 50.0, 6.0, 265.0, 1588.1679361204},  // humidity floor
+        {150.0, 300.0, 302.0, 1.0e5, 1.10, 0.60, 60.0, 9.0, 273.0,  194.4981741026},  // dew: humidity cap
+        {100.0, 270.0, 271.0, 1.0e5, 0.80, 1.00, 40.0, 9.0, 273.0, 22191.7061605064}, // below TMIN
+        {100.0, 270.0, 271.0, 1.0e5, 0.80, 1.00, 50.0, 6.0, 265.0, 2296.7527610618},  // above TMIN
+        {  0.0, 290.0, 289.0, 1.0e5, 0.80, 1.00, 40.0, 9.0, 273.0, 20809.5237698866}, // night
+    };
+    const Real rtol = sizeof(Real) == 8 ? Real(1.0e-11) : Real(1.0e-3);
+    for (const Case& c : cases) {
+        const Leaf leaf{Real(c.par), Real(c.t_leaf), Real(c.t_air), Real(c.p), Real(c.rh),
+                        leaf_capacity(Real(c.vcmax25), Real(c.soil)), Real(c.slope), Real(c.t_min)};
+        EXPECT_NEAR(leaf_resistance(leaf, Real(30.0)), Real(c.expected), rtol * Real(c.expected))
+            << "leaf at " << c.t_leaf << " K, light " << c.par << " W/m^2";
+        // The canopy: stomata and boundary layer in series, over the leaf area.
+        EXPECT_NEAR(canopy_resistance(leaf, Real(2.5), Real(1.0e6)),
+                    Real((c.expected + 30.0) / 2.5), rtol * Real(c.expected));
+        EXPECT_EQ(canopy_resistance(leaf, Real(0.0), Real(1.0e6)), Real(1.0e6));
+    }
+    // A non-finite input does not transpire.
+    Leaf bad{Real(100.0), std::numeric_limits<Real>::quiet_NaN(), Real(300.0), Real(1.0e5),
+             Real(0.5), Real(20.0), Real(9.0), Real(273.0)};
+    EXPECT_EQ(canopy_resistance(bad, Real(2.0), Real(1.0e6)), Real(1.0e6));
+    // The light of the Jarvis form, and not more than falls on a thin canopy.
+    EXPECT_NEAR(leaf_light(Real(800.0), Real(2.0)), Real(220.0), Real(1.0e-3));
+    EXPECT_NEAR(leaf_light(Real(800.0), Real(0.5)), Real(440.0), Real(1.0e-3));
+    // Relative humidity as the ratio of vapor pressures, e = q p / (R_d/R_v + q).
+    EXPECT_NEAR(leaf_relative_humidity(Real(0.010), Real(0.030), Real(0.622)),
+                Real((0.010 / 0.632) / (0.030 / 0.652)), Real(1.0e-6));
+}
+
 TEST(SEBSoilMoisture, SoilResistanceFollowsSakaguchiZeng)
 {
     // Silty clay loam at 0.25 m^3/m^3 in a 0.1 m top layer, by Noah-MP's formula.
@@ -163,9 +205,6 @@ TEST(SEBSoilMoisture, TwoSourceSurfaceMixingRatioAndVaporDeficit)
                 Real(200.0) * (Real(1.0) + Real(0.3635)), tol * Real(1000.0));
     EXPECT_EQ(canopy_resistance(Real(2.0e4), Real(1.0e6), Real(0.020), Real(0.010)),
               no_flux_resistance);
-    // Neutral aerodynamic resistance: ln(z/z0) / (kappa u*).
-    EXPECT_NEAR(aerodynamic_resistance(Real(10.0), Real(0.1), Real(0.0), Real(0.41), Real(0.3)),
-                std::log(Real(100.0)) / (Real(0.41) * Real(0.3)), tol * Real(100.0));
 }
 
 TEST(SEBSoilMoisture, LeafAreaIndexInterpolatesTheMonthsAsNoahMP)
@@ -265,38 +304,106 @@ TEST(SEBSoilMoisture, SurfaceHeatCapacityFromSoilWaterIsNoilhanPlantonEq9)
 
 TEST(SEBSoilMoisture, AerodynamicResistanceIsTheSurfaceLayersLimitedCmPsih)
 {
-    using namespace erf_surface_moisture;
-    const Real kappa = Real(0.41);
-    const Real z_ref = Real(10.0);
-    const Real z0 = Real(0.1);
-    const Real c = std::log(z_ref / z0);
-    // ln(z/z0) - psi_h below 1 is limited to 1, as the surface_temp kernel's CmPsih.
-    EXPECT_NEAR(aerodynamic_resistance(z_ref, z0, Real(5.0), kappa, Real(0.3)),
-                Real(1.0) / (kappa * Real(0.3)), Real(1.0e-5) * Real(1.0) / (kappa * Real(0.3)));
-
-    // Unstable air (z/L = -5): Jimenez's psi_h2, the kernel's, not Businger-Dyer's psi_h.
+    using erf_skin_moisture::transfer_at;
     const similarity_funs sfuns{};
-    const Real unset = Real(1.0e34);
-    const Real olen = Real(-2.0);
-    const Real r = surface_layer_aerodynamic_resistance(sfuns, z_ref, z0, Real(0.3), olen,
-                                                        Real(5.0), Real(0.1), kappa, unset);
-    const Real r_jimenez = amrex::max(c - sfuns.calc_psi_h2(z_ref / olen), Real(1.0)) /
-                           (kappa * Real(0.3));
-    const Real r_businger = amrex::max(c - sfuns.calc_psi_h(z_ref / olen), Real(1.0)) /
-                            (kappa * Real(0.3));
-    EXPECT_NEAR(r, r_jimenez, Real(1.0e-5) * r_jimenez);
-    // The two forms differ by more than 5 % here, so the check above tells them apart.
+    const Real wind = Real(5.0);
+    const Real c = std::log(Real(100.0));
+    const Real rtol = Real(1.0e-5);
+    // Neutral: u* = kappa U / ln(z/z0) and r_a = ln(z/z0) / (kappa u*).
+    const auto neutral = transfer_at(sfuns, c, wind, Real(0.0));
+    EXPECT_NEAR(neutral.u_star, KAPPA * wind / c, rtol * neutral.u_star);
+    EXPECT_NEAR(neutral.r_a, c * c / (KAPPA * KAPPA * wind), rtol * neutral.r_a);
+
+    // Unstable air (z/L = -5): Jimenez's functions, the kernel's, not Businger-Dyer's.
+    const auto unstable = transfer_at(sfuns, c, wind, Real(-5.0));
+    const Real u_jimenez = KAPPA * wind / (c - sfuns.calc_psi_m2(Real(-5.0)));
+    const Real r_jimenez = (c - sfuns.calc_psi_h2(Real(-5.0))) / (KAPPA * u_jimenez);
+    const Real r_businger = (c - sfuns.calc_psi_h(Real(-5.0))) / (KAPPA * u_jimenez);
+    EXPECT_NEAR(unstable.u_star, u_jimenez, rtol * u_jimenez);
+    EXPECT_NEAR(unstable.r_a, r_jimenez, rtol * r_jimenez);
     EXPECT_GT(std::abs(r_jimenez - r_businger), Real(0.05) * r_jimenez);
 
-    // Before the first flux (u* unset): neutral, u* = kappa U / max(ln(z/z0), 1).
-    const Real u_neutral = kappa * Real(5.0) / c;
-    EXPECT_NEAR(surface_layer_aerodynamic_resistance(sfuns, z_ref, z0, unset, unset,
-                                                     Real(5.0), Real(0.1), kappa, unset),
-                c / (kappa * u_neutral), Real(1.0e-5) * c / (kappa * u_neutral));
-    // An unset Obukhov length with a valid u*: neutral psi.
-    EXPECT_NEAR(surface_layer_aerodynamic_resistance(sfuns, z_ref, z0, Real(0.3), unset,
-                                                     Real(5.0), Real(0.1), kappa, unset),
-                c / (kappa * Real(0.3)), Real(1.0e-5) * c / (kappa * Real(0.3)));
+    // z = 2 z0: the brackets stop at the kernel's floor, 1/2, not at 1.
+    const auto rough = transfer_at(sfuns, std::log(Real(2.0)), wind, Real(-50.0));
+    EXPECT_NEAR(rough.u_star, KAPPA * wind / Real(0.5), rtol * rough.u_star);
+    EXPECT_NEAR(rough.r_a, Real(0.5) / (KAPPA * rough.u_star), rtol * rough.r_a);
+}
+
+// Motivation: where the search for z/L ends away from a root, the surface layer takes a
+// mixture of the two solutions beside it (surface_at), or keeps the kernel's own surface
+// mixing ratio. On a column with snow (erf.radiation.seb_snow_direct_sublimation) the snow's
+// share must then be formed again from the mixing ratio actually handed back: the share times
+// that flux plus the remainder is the snow's flux at the resistance of that z/L.
+TEST(SEBSoilMoisture, SnowShareOfAMixedSolutionGivesTheSnowsFluxBack)
+{
+    using namespace erf_skin_moisture;
+    using namespace erf_surface_moisture;
+    const similarity_funs sfuns{};
+    Sources src{};
+    src.q_sat = Real(0.004);
+    src.q_air = Real(0.002);
+    src.q_surf_before = src.q_air;
+    src.f_veg = Real(0.3);
+    src.r_soil = Real(100.0);
+    src.rh_ground = Real(0.8);
+    src.r_c_without_vpd = Real(200.0);
+    src.snow_fraction = Real(0.6);
+    src.set_canopy_resistance();
+    Air air{};
+    air.z_ref = Real(10.0);
+    air.z0 = Real(0.1);
+    air.wind = Real(5.0);
+    air.theta = Real(280.0);
+    air.q_air = src.q_air;
+    air.theta_v = air.theta * (Real(1.0) + epsv * air.q_air);
+    air.theta_surf = Real(277.0);   // stable
+    air.pblh = Real(1000.0);
+    const Real c = std::log(air.z_ref / air.z0);
+    const Residual resid{sfuns, src, air, c, air.wind};
+
+    // The root of the kernel's equation, by bisection.
+    Real lo = Real(0.0), hi = Real(5.0);
+    ASSERT_NE(resid(lo) > Real(0.0), resid(hi) > Real(0.0));
+    for (int n = 0; n < 60; ++n) {
+        const Real mid = Real(0.5) * (lo + hi);
+        ((resid(mid) > Real(0.0)) == (resid(lo) > Real(0.0)) ? lo : hi) = mid;
+    }
+    const Real root = Real(0.5) * (lo + hi);
+    ASSERT_GT(root, Real(0.01));
+    ASSERT_LT(root, Real(4.0));
+
+    const auto expect_snow_flux = [&] (const erf_canopy_air::Surface& s, const Real zeta,
+                                       const char* what) {
+        const Real r_a = transfer_at(sfuns, c, air.wind, zeta).r_a;
+        const Real snow = snow_flux(r_a, src.snow_fraction, src.q_sat, src.q_air);
+        const Real e_all = (s.q_surf - src.q_air) / r_a;
+        ASSERT_GT(snow, Real(1.0e-7)) << what;
+        EXPECT_NEAR(s.snow_share * e_all + s.snow_remainder, snow, Real(1.0e-5) * snow) << what;
+    };
+
+    // At the root, as the search leaves it.
+    Point p = resid.at(root);
+    ASSERT_LT(std::abs(p.resid), Real(1.0e-3));
+    expect_snow_flux(surface_at(resid, p, zeta_tolerance(root)), root, "at the root");
+
+    // The same point reported as a jump: the two solutions beside it straddle the root, so
+    // the mixture is taken, with the mixing ratio the kernel keeps this z/L with.
+    p.resid = Real(1.0);
+    const erf_canopy_air::Surface mixed = surface_at(resid, p, zeta_tolerance(root));
+    // (to the two solutions' distance in single precision, where the root is known to 1e-4)
+    EXPECT_NEAR(mixed.q_surf, resid.q_surf_of_kernel(root), Real(1.0e-4) * mixed.q_surf);
+    expect_snow_flux(mixed, root, "the mixture");
+    EXPECT_GT(mixed.snow_share, Real(0.1));
+
+    // Away from the root no jump lies between the two: the kernel's own mixing ratio, held
+    // between the air's and the saturation value, differs from the sources', and the share is
+    // that of the flux it gives (the remainder carries the snow's flux where that flux is near 0).
+    const Real away = root + Real(0.5);
+    const Point q = resid.at(away);
+    ASSERT_GT(std::abs(q.resid), Real(1.0e-3) * std::max(Real(1.0), away));
+    const erf_canopy_air::Surface kept = surface_at(resid, q, zeta_tolerance(away));
+    ASSERT_GT(std::abs(kept.q_surf - q.surface.q_surf), Real(1.0e-6));
+    expect_snow_flux(kept, away, "no jump");
 }
 
 TEST(SEBSoilMoisture, DayOfYearCountsFromZeroAsNoahMP)
@@ -583,4 +690,24 @@ TEST(SEBSoilMoisture, LeafAreaIndexAtAModelDate)
         ASSERT_TRUE(noahmp_leaf_area_index_at(*grass, epoch, false, lai, date));
         EXPECT_EQ(lai, noahmp_leaf_area_index(*grass, day, days, false));
     }
+}
+
+TEST(SEBSoilMoisture, StemAreaIndexAtAModelDate)
+{
+    // The stem area index of erf.radiation.seb_soil_under_canopy, interpolated as the leaf
+    // area index is. Grassland, SAI_JUL = 0.8 and SAI_AUG = 1.3 of NoahmpTable.TBL: 5 August
+    // 2024 15:00 is day 217.625 of 366, month 7.1352, so a weight of 0.3648 on July.
+    const NoahMPVegetationParams* grass = noahmp_vegetation_params(10);
+    ASSERT_NE(grass, nullptr);
+    const std::string when = "2024-08-05 15:00:00";
+    const double epoch = static_cast<double>(getEpochTime(when, "%Y-%m-%d %H:%M:%S"));
+    Real sai = Real(-1.0);
+    std::string date;
+    ASSERT_TRUE(noahmp_stem_area_index_at(*grass, epoch, false, sai, date));
+    EXPECT_EQ(date, when);
+    const double month = 12.0 * 217.625 / 366.0;
+    const double july = 7.5 - month;
+    const Real rel = sizeof(Real) == 8 ? Real(1.0e-12) : Real(2.0e-5);
+    EXPECT_NEAR(sai, Real(july * 0.8 + (1.0 - july) * 1.3), rel);
+    EXPECT_NEAR(sai, Real(1.1176), Real(1.0e-4));
 }

@@ -14,6 +14,7 @@ void SAM::IceFall (const SolverChoice& sc) {
 
     if (sam_is_no_ice(sc.moisture_type))
       return;
+    BL_PROFILE("SAM::IceFall()");
 
     Real dtn  = dt;
     // NOTE: coef carries only the reference vertical spacing. The physical
@@ -114,6 +115,7 @@ void SAM::IceFall (const SolverChoice& sc) {
 
     // Substep the vertical advection
     for (int nsub(0); nsub<n_substep; ++nsub) {
+        BL_PROFILE("SAM::IceFall()::substep");
         // Each substep updates qci in valid cells only, so refresh its z ghosts before the
         // next one, as PrecipFall does; otherwise the two boxes sharing a z face compute
         // different fluxes through it. The fill above serves the first substep.

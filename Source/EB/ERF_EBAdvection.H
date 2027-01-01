@@ -12,7 +12,6 @@
 
 #include "ERF_DataStruct.H"
 #include "ERF_IndexDefines.H"
-#include "ERF_SurfaceLayer.H"
 
 /**
  * \brief Compute EB advection tendency for density and potential temperature.

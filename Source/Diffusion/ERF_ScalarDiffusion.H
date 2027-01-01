@@ -779,6 +779,121 @@ TerrainDiffusionDivergence_T (
   return stateContrib;
 }
 
+/** ScalarDiffusionFaceCoefficient with the coefficient form chosen at run time. */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+ScalarDiffusionFaceCoefficient (
+  const ScalarDiffusionCoefficientMode& mode,
+  const amrex::Array4<const amrex::Real>& rho,
+  const int rho_comp,
+  const amrex::Array4<const amrex::Real>& mu_turb,
+  const ScalarDiffusionCoefficients& coefficients,
+  const int i,
+  const int j,
+  const int k,
+  const int di,
+  const int dj,
+  const int dk,
+  const int eddy_comp) noexcept
+{
+  if (mode.molecular_is_kinematic) {
+    return mode.add_turbulence
+      ? ScalarDiffusionFaceCoefficient<true, true>(
+          rho, rho_comp, mu_turb, coefficients, i, j, k, di, dj, dk, eddy_comp)
+      : ScalarDiffusionFaceCoefficient<true, false>(
+          rho, rho_comp, mu_turb, coefficients, i, j, k, di, dj, dk, eddy_comp);
+  }
+  return mode.add_turbulence
+    ? ScalarDiffusionFaceCoefficient<false, true>(
+        rho, rho_comp, mu_turb, coefficients, i, j, k, di, dj, dk, eddy_comp)
+    : ScalarDiffusionFaceCoefficient<false, false>(
+        rho, rho_comp, mu_turb, coefficients, i, j, k, di, dj, dk, eddy_comp);
+}
+
+/**
+ * The native N-grid diffusive flux on one face, with its open-boundary stencils and prescribed
+ * surface fluxes, for a given face coefficient. Shared by BuildScalarDiffusionFluxes_N and the
+ * combined advective and diffusive fluxes (AdvDiffSrcForScalars_N).
+ */
+struct ScalarDiffusionFaceFlux_N
+{
+  amrex::Array4<const amrex::Real> scalar;
+  int scalar_comp;
+  amrex::Array4<const amrex::Real> density;
+  int rho_comp;
+  amrex::Array4<const amrex::Real> mu_turb;
+  amrex::Array4<const amrex::Real> u;
+  amrex::Array4<const amrex::Real> v;
+  amrex::Array4<const amrex::Real> mf_ux;
+  amrex::Array4<const amrex::Real> mf_uy;
+  amrex::Array4<const amrex::Real> mf_vx;
+  amrex::Array4<const amrex::Real> mf_vy;
+  ScalarDiffusionPrescribedFluxes prescribed;
+  ScalarDiffusionSurfaceFaces surface;
+  const amrex::BCRec* bc_ptr;
+  int bc_comp;
+  amrex::Dim3 dom_lo;
+  amrex::Dim3 dom_hi;
+  amrex::Real dx_inv;
+  amrex::Real dy_inv;
+  amrex::Real dz_inv;
+
+  AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE bool
+  on_surface_z (const int k) const noexcept
+  {
+    return (surface.zlo && k == dom_lo.z) || (surface.zhi && k == dom_hi.z + 1);
+  }
+
+  AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+  X (const int i, const int j, const int k, const amrex::Real coeff) const noexcept
+  {
+    bool ext_lo, ext_hi;
+    ScalarDiffusionLateralExtDir<0>(bc_ptr[bc_comp], u, i, j, k, dom_lo, dom_hi,
+                                    ext_lo, ext_hi);
+    const bool on_surface =
+      (surface.xlo && i == dom_lo.x) || (surface.xhi && i == dom_hi.x + 1);
+    if (!ext_lo && !ext_hi && on_surface && prescribed.use_x_on_side) {
+      return prescribed.x(i, j, k, prescribed.x_comp);
+    }
+    return ScalarDiffusionFlux_N<0>(
+      scalar, scalar_comp, i, j, k, coeff, dx_inv,
+      mf_ux(i, j, 0), mf_uy(i, j, 0), ext_lo, ext_hi);
+  }
+
+  AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+  Y (const int i, const int j, const int k, const amrex::Real coeff) const noexcept
+  {
+    bool ext_lo, ext_hi;
+    ScalarDiffusionLateralExtDir<1>(bc_ptr[bc_comp], v, i, j, k, dom_lo, dom_hi,
+                                    ext_lo, ext_hi);
+    const bool on_surface =
+      (surface.ylo && j == dom_lo.y) || (surface.yhi && j == dom_hi.y + 1);
+    if (!ext_lo && !ext_hi && on_surface && prescribed.use_y_on_side) {
+      return prescribed.y(i, j, k, prescribed.y_comp);
+    }
+    return ScalarDiffusionFlux_N<1>(
+      scalar, scalar_comp, i, j, k, coeff, dy_inv,
+      mf_vy(i, j, 0), mf_vx(i, j, 0), ext_lo, ext_hi);
+  }
+
+  AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+  Z (const int i, const int j, const int k, const amrex::Real coeff) const noexcept
+  {
+    const int bc_lo = bc_ptr[bc_comp].lo(2);
+    const int bc_hi = bc_ptr[bc_comp].hi(2);
+    const bool ext_lo = k == dom_lo.z &&
+      (bc_lo == ERFBCType::ext_dir || bc_lo == ERFBCType::ext_dir_prim);
+    const bool ext_hi = k == dom_hi.z + 1 &&
+      (bc_hi == ERFBCType::ext_dir || bc_hi == ERFBCType::ext_dir_prim);
+    if (!ext_lo && !ext_hi && on_surface_z(k)) {
+      return prescribed.use_z_on_side ? prescribed.z(i, j, k, prescribed.z_comp)
+                                      : amrex::Real(0.0);
+    }
+    return ScalarDiffusionFlux_N<2>(
+      scalar, scalar_comp, i, j, k, coeff, dz_inv, amrex::Real(1.0), amrex::Real(1.0),
+      ext_lo, ext_hi);
+  }
+};
+
 /**
  * Component-explicit N-grid face construction. Boundary-condition selection,
  * map factors, prescribed surface fluxes and raw-flux diagnostics are explicit
@@ -802,122 +917,41 @@ BuildScalarDiffusionFluxes_N_Impl (
   const int bc_comp)
 {
   using namespace amrex;
-  const auto dom_lo = lbound(domain);
-  const auto dom_hi = ubound(domain);
-  const Box xbx = surroundingNodes(bx, 0);
-  const Box ybx = surroundingNodes(bx, 1);
-  const Box zbx = surroundingNodes(bx, 2);
-  const Real dx_inv = cellSizeInv[0];
-  const Real dy_inv = cellSizeInv[1];
-  const Real dz_inv = cellSizeInv[2];
   const auto coefficients = policy.coefficients;
-  const auto prescribed = policy.prescribed;
   const auto diagnostic = policy.diagnostic;
-  const auto surface = policy.surface;
-  const int scalar_comp = field.scalar_comp;
-  const int rho_comp = field.rho_comp;
   const int flux_comp = field.flux_comp;
-  const auto scalar = field.scalar;
-  const auto density = field.density;
-  const auto mu_turb = field.mu_turb;
   const auto xflux = field.xflux;
   const auto yflux = field.yflux;
   const auto zflux = field.zflux;
+  const ScalarDiffusionFaceFlux_N face{
+    field.scalar, field.scalar_comp, field.density, field.rho_comp, field.mu_turb, u, v,
+    mf_ux, mf_uy, mf_vx, mf_vy, policy.prescribed, policy.surface, bc_ptr, bc_comp,
+    lbound(domain), ubound(domain), cellSizeInv[0], cellSizeInv[1], cellSizeInv[2]};
 
-  ParallelFor(xbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+  ParallelFor(surroundingNodes(bx, 0), [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
     const Real coeff = ScalarDiffusionFaceCoefficient<
       MultiplyMolecularByDensity, AddTurbulence>(
-      density, rho_comp, mu_turb, coefficients, i, j, k, 1, 0, 0,
+      face.density, face.rho_comp, face.mu_turb, coefficients, i, j, k, 1, 0, 0,
       coefficients.eddy_h_comp);
-    bool ext_lo, ext_hi;
-    ScalarDiffusionLateralExtDir<0>(bc_ptr[bc_comp], u, i, j, k, dom_lo, dom_hi,
-                                    ext_lo, ext_hi);
-    const bool on_surface =
-      (surface.xlo && i == dom_lo.x) ||
-      (surface.xhi && i == dom_hi.x + 1);
-
-    if (ext_lo) {
-      xflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<0>(
-        scalar, scalar_comp, i, j, k, coeff, dx_inv,
-        mf_ux(i, j, 0), mf_uy(i, j, 0), true, false);
-    } else if (ext_hi) {
-      xflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<0>(
-        scalar, scalar_comp, i, j, k, coeff, dx_inv,
-        mf_ux(i, j, 0), mf_uy(i, j, 0), false, true);
-    } else if (on_surface && prescribed.use_x_on_side) {
-      xflux(i, j, k, flux_comp) = prescribed.x(i, j, k, prescribed.x_comp);
-    } else {
-      xflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<0>(
-        scalar, scalar_comp, i, j, k, coeff, dx_inv,
-        mf_ux(i, j, 0), mf_uy(i, j, 0), false, false);
-    }
+    xflux(i, j, k, flux_comp) = face.X(i, j, k, coeff);
   });
 
-  ParallelFor(ybx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+  ParallelFor(surroundingNodes(bx, 1), [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
     const Real coeff = ScalarDiffusionFaceCoefficient<
       MultiplyMolecularByDensity, AddTurbulence>(
-      density, rho_comp, mu_turb, coefficients, i, j, k, 0, 1, 0,
+      face.density, face.rho_comp, face.mu_turb, coefficients, i, j, k, 0, 1, 0,
       coefficients.eddy_h_comp);
-    bool ext_lo, ext_hi;
-    ScalarDiffusionLateralExtDir<1>(bc_ptr[bc_comp], v, i, j, k, dom_lo, dom_hi,
-                                    ext_lo, ext_hi);
-    const bool on_surface =
-      (surface.ylo && j == dom_lo.y) ||
-      (surface.yhi && j == dom_hi.y + 1);
-
-    if (ext_lo) {
-      yflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<1>(
-        scalar, scalar_comp, i, j, k, coeff, dy_inv,
-        mf_vy(i, j, 0), mf_vx(i, j, 0), true, false);
-    } else if (ext_hi) {
-      yflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<1>(
-        scalar, scalar_comp, i, j, k, coeff, dy_inv,
-        mf_vy(i, j, 0), mf_vx(i, j, 0), false, true);
-    } else if (on_surface && prescribed.use_y_on_side) {
-      yflux(i, j, k, flux_comp) = prescribed.y(i, j, k, prescribed.y_comp);
-    } else {
-      yflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<1>(
-        scalar, scalar_comp, i, j, k, coeff, dy_inv,
-        mf_vy(i, j, 0), mf_vx(i, j, 0), false, false);
-    }
+    yflux(i, j, k, flux_comp) = face.Y(i, j, k, coeff);
   });
 
-  ParallelFor(zbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+  ParallelFor(surroundingNodes(bx, 2), [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
     const Real coeff = ScalarDiffusionFaceCoefficient<
       MultiplyMolecularByDensity, AddTurbulence>(
-      density, rho_comp, mu_turb, coefficients, i, j, k, 0, 0, 1,
+      face.density, face.rho_comp, face.mu_turb, coefficients, i, j, k, 0, 0, 1,
       coefficients.eddy_v_comp);
-    const bool ext_lo =
-      ((bc_ptr[bc_comp].lo(2) == ERFBCType::ext_dir) ||
-       (bc_ptr[bc_comp].lo(2) == ERFBCType::ext_dir_prim)) &&
-      k == dom_lo.z;
-    const bool ext_hi =
-      ((bc_ptr[bc_comp].hi(2) == ERFBCType::ext_dir) ||
-       (bc_ptr[bc_comp].hi(2) == ERFBCType::ext_dir_prim)) &&
-      k == dom_hi.z + 1;
-    const bool on_surface =
-      (surface.zlo && k == dom_lo.z) ||
-      (surface.zhi && k == dom_hi.z + 1);
+    zflux(i, j, k, flux_comp) = face.Z(i, j, k, coeff);
 
-    if (ext_lo) {
-      zflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<2>(
-        scalar, scalar_comp, i, j, k, coeff, dz_inv, Real(1.0), Real(1.0),
-        true, false);
-    } else if (ext_hi) {
-      zflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<2>(
-        scalar, scalar_comp, i, j, k, coeff, dz_inv, Real(1.0), Real(1.0),
-        false, true);
-    } else if (on_surface && prescribed.use_z_on_side) {
-      zflux(i, j, k, flux_comp) = prescribed.z(i, j, k, prescribed.z_comp);
-    } else if (on_surface) {
-      zflux(i, j, k, flux_comp) = Real(0.0);
-    } else {
-      zflux(i, j, k, flux_comp) = ScalarDiffusionFlux_N<2>(
-        scalar, scalar_comp, i, j, k, coeff, dz_inv, Real(1.0), Real(1.0),
-        false, false);
-    }
-
-    if (diagnostic.enabled && (diagnostic.write_on_surface || !on_surface)) {
+    if (diagnostic.enabled && (diagnostic.write_on_surface || !face.on_surface_z(k))) {
       diagnostic.z(i, j, k, diagnostic.z_comp) = zflux(i, j, k, flux_comp);
     }
   });

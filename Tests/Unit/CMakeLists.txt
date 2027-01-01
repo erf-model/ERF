@@ -384,6 +384,9 @@ target_sources(${erf_exe_name}
     # moist layer reaches the domain top (erf-model/ERF#4484), and give the top
     # cell its closed-form heating there.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRadiationSimple.cpp
+    # Motivation: RRTMGP may skip many steps after a regrid (erf.rad_freq_in_steps), so the
+    # new grids must keep the last heating and fluxes, the top-of-atmosphere row included.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRadiationRegrid.cpp
     # Motivation: with erf.ibseb.two_stream_buildings the sweep writes no heating in a
     # building's solid cells, and the ground balance holds a footprint and takes the
     # absorbed beam (not the diffuse light) off the shaded ground, once per sweep.
@@ -443,6 +446,10 @@ target_sources(${erf_exe_name}
     # beta times the potential rate, beta linear between Noah-MP's wilting point and
     # field capacity for the soil category, so it dries as its water content falls.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSoilMoisture.cpp
+    # Motivation: with erf.radiation.seb_soil_under_canopy the leaves and the soil under them
+    # must give the canopy air the vapor it gives the air above, for any humidity, light and
+    # stomatal model, behind Noah-MP's resistance under the canopy.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestCanopyAir.cpp
     # Motivation: the force-restore hydrology must add rain to the surface layer, keep the
     # column's water budget closed with runoff, drainage and any deficit, and relax the
     # drainage and the deep temperature exactly over the step (NP89, MN96), and carry the
@@ -459,10 +466,16 @@ target_sources(${erf_exe_name}
     # each layer's water moved between liquid and ice without loss (Eqs. 4-7), and the
     # pores the ice leaves the hydrology (Eqs. 16-17a); no temperature may cross T_f.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSoilIce.cpp
+    # Motivation: the water on the leaves must follow Noilhan and Planton (1989) Sec. 5: the
+    # capacity (Eq. 24), the wet fraction (Eq. 32), the reservoir's budget (Eq. 23) with its
+    # drip to the soil, wet leaves and dew at the potential rate (Eqs. 29-31), and a soil
+    # that takes the throughfall and does not lose the vapor the leaves gave.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreCanopyWater.cpp
     # Motivation: the seb_ground_heat_flux output must be the heat the force-restore surface
     # conducts into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's
     # ground heat flux term, and that term alone without the force-restore update.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBGroundHeatFlux.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSurfaceAlbedo.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
     # at zero; for SLM its gray direct/diffuse shortwave partition must preserve
@@ -569,6 +582,12 @@ target_sources(${erf_exe_name}
     # Motivation: enabling SHOC on a coarse level must only suppress microphysics
     # condensation on SHOC levels, leaving finer LES levels free to condense.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestPerLevelShocCondensation.cpp
+    # Motivation: the condensation heating a moist pseudo-incompressible level previews in its
+    # constraint must match the saturation adjustment the microphysics then applies.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestMoistPreview.cpp
+    # Motivation: the kernels launched over a list of active cells or columns must run exactly
+    # once in each of them, and nowhere else.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/ERF_GTestActiveColumns.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp

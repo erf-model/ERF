@@ -339,9 +339,17 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     }
 
     // The lagged microphysical heating starts at zero: the first step heats impulsively
-    if (solverChoice.lagged_mp_heating) {
+    if (mp_preview_at(lev)) {
         mp_heating[lev] = std::make_unique<MultiFab>(ba, dm, 1, 0);
         mp_heating[lev]->setVal(zero);
+    }
+    // The previewed heating the step's update applied, on a moist pseudo-incompressible level
+    //    (recomputed at every step, so not carried through a regrid or a checkpoint)
+    if (pi_mp_preview(lev)) {
+        mp_preview[lev] = std::make_unique<MultiFab>(ba, dm, 1, 0);
+        mp_preview[lev]->setVal(zero);
+    } else {
+        mp_preview[lev].reset();
     }
 
     // We use these for advecting the slow variables, whether anelastic, pseudo-incompressible or compressible
@@ -1271,6 +1279,7 @@ ERF::remake_zphys (int lev, Real time, std::unique_ptr<MultiFab>& temp_zphys_nd)
             // coarse-interpolated heights -- which is the same thing the guard in
             // init_zphys above exists to prevent at initialization.
             //
+            if (has_file_maps(lev)) { copy_file_map(temp_zphys_nd.get(), file_maps[lev].z_nd.get(), lev); }
             if (!nc_init_file[lev].empty()) {
                 temp_zphys_nd->ParallelCopy(*z_phys_nd[lev], 0, 0, 1,
                                             z_phys_nd[lev]->nGrowVect(), z_phys_nd[lev]->nGrowVect());

@@ -12,6 +12,7 @@ void
 SAM::Precip (const SolverChoice& sc)
 {
     if (sam_is_no_precip(sc.moisture_type)) return;
+    BL_PROFILE("SAM::Precip()");
 
     Real powr1 = (three + b_rain) / Real(4.0);
     Real powr2 = (Real(5.0) + b_rain) / Real(8.0);

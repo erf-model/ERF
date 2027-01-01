@@ -85,7 +85,7 @@ domain specified by :cpp:`bndry_output_box_lo` and :cpp:`bndry_output_box_hi` wh
 abort with an error message.
 
 The files are read on level 0 and interpolated linearly along the face to the faces and cells of a refined level,
-except the velocity normal to the face, which is rebuilt in each plane cell from the plane value and centered slopes
+except the velocity normal to the face, which is rebuilt in each plane cell from the plane value and limited slopes
 so that the refined level carries the plane's volume flux through the face (see :ref:`MeshRefinement`).
 A run that reads them may start with refined levels (:cpp:`amr.max_level > 0`): at a fresh start the first planes are
 read as soon as the boundary conditions of level 0 are set, before the refined levels are made, since making them

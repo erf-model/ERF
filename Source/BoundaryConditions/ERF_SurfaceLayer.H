@@ -849,6 +849,7 @@ public:
       AMREX_ALWAYS_ASSERT((n_valid_lsm_flux==0 || n_valid_lsm_flux>=4 ||
                            (n_valid_lsm_flux==1 && has_soil_t_flux)));
       if (n_valid_lsm_flux>=4) { m_has_lsm_fluxes = true; }
+      amrex::ParmParse("erf").query("noahmp_land_from_level0", m_fine_levels_own_drag);
 
       const bool use_sst = (!m_sst_lev[lev].empty() && m_sst_lev[lev][0]);
       const bool use_tsk = (!m_tsk_lev[lev].empty() && m_tsk_lev[lev][0]);
@@ -1403,10 +1404,19 @@ public:
    * flux uses. Without resistances: beta * q_sat(T_skin, p_s) + (1 - beta) * q_air
    * (erf_surface_moisture::surface_mixing_ratio) with beta the soil-water factor, so the
    * moisture flux is beta times the potential one. With resistances:
-   * erf_surface_moisture::two_source_surface_mixing_ratio of the aerodynamic resistance
-   * (from the last u* and Obukhov length; neutral before the first flux), the canopy
-   * resistance with its vapor-deficit factor, the soil resistance and the soil pore air's
-   * relative humidity. Needs set_skin_temperature and the averages of this step.
+   * the mixing ratio that the soil and the canopy (Jarvis with its vapor-deficit factor, or
+   * Ball-Berry) give through their resistances and the aerodynamic one, solved together with
+   * the surface_temp kernel's z/L (erf_skin_moisture::solve). u* and the Obukhov length are
+   * then written too, and the kernel starts from them. With the leaves' share field of
+   * set_skin_moisture (wet_share), the canopy is
+   * erf_surface_moisture::two_source_fluxes_with_wet_leaves in the columns whose
+   * WetLeafFraction is not no_wet_leaves, and the leaves' part of the flux is written to
+   * that field (erf_surface_moisture::LeavesFlux; 0 in the other columns). With the snow's
+   * share field of set_skin_moisture (snow_share), the part SnowFraction of a column gives
+   * the flux erf_surface_moisture::snow_flux, the rest of the column the flux above with
+   * the vegetated fraction SnowFreeVegetationFraction, and the snow's part of the flux is
+   * written to that field (erf_surface_moisture::SnowFlux). Needs
+   * set_skin_temperature, the surface temperature and the averages of this step.
    *
    * @param[in] lev       level index
    * @param[in] cons_in   conserved state (surface pressure and q_air from the lowest cell)
@@ -1825,28 +1835,75 @@ public:
    *                            erf_surface_moisture::Component, on the surface-layer layout
    * @param[in] use_resistances form q_surf from the soil resistance and pore humidity and,
    *                            where the field's VegetationFraction is positive, the
-   *                            canopy's (two_source_surface_mixing_ratio), not from the
-   *                            soil-water factor alone:
+   *                            canopy's (two_source_surface_mixing_ratio, or with a positive
+   *                            UnderCanopyResistance surface_with_soil_under_canopy of
+   *                            ERF_CanopyAir.H), not from the soil-water factor alone:
    *                            the two-stream balance passes true whenever it has a soil type;
    *                            the canopy's vapor-deficit parameter is then the field's
    *                            VaporDeficitParameter, column by column
    * @param ground_share        with use_resistances, a field on the layout of @p moisture
-   *                            into which the surface layer writes the bare-soil share of
-   *                            the two-source flux (two_source_ground_share), or nullptr;
+   *                            into which the surface layer writes the soil's share of
+   *                            that flux (two_source_ground_share, or the share of
+   *                            surface_with_soil_under_canopy), or nullptr;
    *                            the owner keeps it alive
+   * @param ball_berry          with use_resistances, the field @p moisture itself, writable:
+   *                            the surface layer forms the canopy resistance by Ball-Berry
+   *                            (ERF_BallBerry.H) from its leaf components and writes it into
+   *                            CanopyResistanceWithoutVPD. nullptr: the Jarvis form, from
+   *                            that component and the vapor-deficit factor
+   * @param wet_share           with use_resistances, a field on the layout of
+   *                            @p moisture (erf.radiation.seb_canopy_interception). Giving
+   *                            it turns on the water on the leaves: the surface layer forms
+   *                            the flux with the field's WetLeafFraction
+   *                            (two_source_fluxes_with_wet_leaves), held to the field's
+   *                            WetLeafWaterRate, and writes into its LeavesFlux
+   *                            components the share of that flux that leaves or enters
+   *                            that water and the part the share does not carry
+   *                            (WetLeafFluxes::wet_share, wet_remainder times the air's
+   *                            density); both 0 in a column that takes the dry-leaf form
+   *                            or leaves the kernel early. nullptr: dry leaves. The owner
+   *                            keeps it alive
+   * @param snow_share          with use_resistances, a field on the layout of
+   *                            @p moisture (erf.radiation.seb_snow_direct_sublimation).
+   *                            Giving it turns on the snow's own flux: the part
+   *                            SnowFraction of each column gives vapor at the potential
+   *                            rate (erf_surface_moisture::snow_flux), held to the field's
+   *                            SnowWaterRate, and the rest of the column the flux of the
+   *                            soil and the canopy with the vegetated fraction
+   *                            SnowFreeVegetationFraction. The surface layer writes into
+   *                            its SnowFlux components the snow's share of the flux and
+   *                            the part the share does not carry (times the air's
+   *                            density); both 0 in a column without snow or that leaves
+   *                            the kernel early. nullptr: the snow has no flux of its
+   *                            own. The owner keeps it alive
    */
   void set_skin_moisture (const int& lev, const amrex::MultiFab* moisture,
                           bool use_resistances = false,
-                          amrex::MultiFab* ground_share = nullptr)
+                          amrex::MultiFab* ground_share = nullptr,
+                          amrex::MultiFab* ball_berry = nullptr,
+                          amrex::MultiFab* wet_share = nullptr,
+                          amrex::MultiFab* snow_share = nullptr)
   {
       if (lev >= static_cast<int>(m_skin_moisture_lev.size())) {
           m_skin_moisture_lev.resize(lev + 1, nullptr);
           m_skin_moisture_resistances_lev.resize(lev + 1, 0);
           m_skin_ground_share_lev.resize(lev + 1, nullptr);
+          m_skin_ball_berry_lev.resize(lev + 1, nullptr);
       }
+      if (lev >= static_cast<int>(m_skin_wet_share_lev.size())) {
+          m_skin_wet_share_lev.resize(lev + 1, nullptr);
+      }
+      m_skin_wet_share_lev[lev] = (moisture && use_resistances) ? wet_share : nullptr;
+      if (lev >= static_cast<int>(m_skin_snow_share_lev.size())) {
+          m_skin_snow_share_lev.resize(lev + 1, nullptr);
+      }
+      m_skin_snow_share_lev[lev] = (moisture && use_resistances) ? snow_share : nullptr;
       m_skin_moisture_lev[lev] = moisture;
       m_skin_moisture_resistances_lev[lev] = use_resistances ? 1 : 0;
       m_skin_ground_share_lev[lev] = (moisture && use_resistances) ? ground_share : nullptr;
+      AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!moisture || !ball_berry || ball_berry == moisture,
+          "The Ball-Berry canopy resistance is written into the skin moisture field itself.");
+      m_skin_ball_berry_lev[lev] = (moisture && use_resistances) ? ball_berry : nullptr;
   }
 
   /**
@@ -2319,6 +2376,13 @@ private:
 
   bool use_moisture;
   bool m_has_lsm_fluxes = false;
+  // erf.noahmp_land_from_level0: a finer level takes the heat and moisture fluxes of the
+  // level-0 land model, but not its stress, which belongs to the level-0 wind and terrain:
+  // u* follows from the level's own wind and roughness.
+  bool m_fine_levels_own_drag = false;
+  // With it and one roughness file: level 0's roughness as read, which the finer levels take
+  // at every regrid (level 0's own z_0 is recomputed from its land model's stress)
+  amrex::MultiFab m_z0_file;
   bool m_has_lsm_tsurf  = false;
   int  m_lsm_tsurf_indx = -1;
   bool m_lsm_tsurf_is_theta = false;
@@ -2449,6 +2513,9 @@ private:
   amrex::Vector<const amrex::MultiFab*> m_skin_moisture_lev;
   amrex::Vector<int> m_skin_moisture_resistances_lev;
   amrex::Vector<amrex::MultiFab*> m_skin_ground_share_lev;
+  amrex::Vector<amrex::MultiFab*> m_skin_ball_berry_lev;
+  amrex::Vector<amrex::MultiFab*> m_skin_wet_share_lev;
+  amrex::Vector<amrex::MultiFab*> m_skin_snow_share_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_data_lev;
   amrex::Vector<amrex::Vector<amrex::MultiFab*>>  m_lsm_flux_lev;
   amrex::Vector<std::string> m_lsm_data_name;

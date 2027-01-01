@@ -12,6 +12,7 @@
 
 #include <ERF_ForceRestorePrecipRate.H>
 #include <ERF_ForceRestoreSnow.H>
+#include <ERF_SurfaceMoisture.H>          // SnowFlux
 
 struct RadChoice;
 
@@ -82,7 +83,10 @@ public:
      * so does a water column (land_mask 0), which the balance does not run on.
      *
      * @param t_s       surface temperature [K]; lowered where snow melts
-     * @param lh        latent heat flux the balance used [W/m^2]; E = LH / L_v
+     * @param lh        latent heat flux the balance used [W/m^2]; E = LH / L_v. With
+     *                  prm.direct_sublimation the snow takes E_n = SnowShare E +
+     *                  SnowRemainder from share(lev), which the surface layer wrote with
+     *                  the flux of this step, not below zero
      * @param footprint building footprints, or nullptr
      * @param dt        the step [s]
      * @param prm       params(rc)
@@ -116,12 +120,17 @@ public:
      * With seb_snow_canopy_masking the albedo is that of DRM95 Eq. (22), with the
      * vegetation fraction in component @p veg_comp of @p veg and the roughness length of
      * the vegetation in component @p z0_comp (both needed then, on the layout of @p alb_sw).
+     * With @p alb_canopy >= 0 (masking only) @p alb_sw holds the albedo of the bare ground
+     * alone and @p alb_canopy is the canopy's, for the direct beam (seb_direct_albedo) of
+     * the sun of zenith cosine @p canopy_sun where that is given; below 0 @p alb_sw is that
+     * of both.
      */
     void apply_albedo (int lev, amrex::MultiFab& alb_sw, const ForceRestoreSnowParams& prm,
                        const amrex::MultiFab* footprint = nullptr,
                        const amrex::iMultiFab* land_mask = nullptr,
                        const amrex::MultiFab* veg = nullptr, int veg_comp = 0,
-                       int z0_comp = -1) const;
+                       int z0_comp = -1, amrex::Real alb_canopy = -1.0,
+                       const amrex::MultiFab* canopy_sun = nullptr) const;
 
     /**
      * @brief Write the roughness length with snow into @p z0, which holds the snow-free
@@ -160,6 +169,17 @@ public:
         return defined(lev) ? m_soil_water[lev].get() : nullptr;
     }
 
+    /**
+     * @brief With erf.radiation.seb_snow_direct_sublimation, the field the surface layer
+     * writes the snow's share of the vapor flux into (erf_surface_moisture::SnowFlux), which
+     * step() reads; nullptr otherwise. Zero until the surface layer has written it: a level
+     * made again takes no sublimation before its next flux. Not checkpointed, since the
+     * surface layer forms it again before the first step after a restart.
+     */
+    [[nodiscard]] amrex::MultiFab* share (int lev) noexcept {
+        return (defined(lev) && m_share[lev]) ? m_share[lev].get() : nullptr;
+    }
+
     void write_checkpoint (int lev, const std::string& checkpointname) const;
     /**
      * @brief Read W_n and the totals. A checkpoint with neither file was written without
@@ -176,6 +196,7 @@ private:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_totals;       ///< Total components
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_soil_water;   ///< SoilWater components of the last step
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_age;          ///< Age components (seb_snow_ageing_enable)
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_share;        ///< SnowFlux components, written by the surface layer (seb_snow_direct_sublimation)
     amrex::Real m_restart_density = amrex::Real(100.0);             ///< Density of the snow of a checkpoint without Age [kg/m^3]
     amrex::Real m_restart_albedo = amrex::Real(0.70);               ///< Albedo of the snow of a checkpoint without Age [-]
 };

@@ -3,8 +3,8 @@
 
 /**
  * @file ERF_NoahMPVegetationTable.H
- * @brief Noah-MP's canopy-resistance parameters, roughness length and monthly leaf area index by land-use
- * category, for the two-stream surface energy balance (erf.radiation.seb_vegetation_type).
+ * @brief Noah-MP's canopy-resistance parameters (Jarvis and Ball-Berry), roughness length, canopy height, wind absorption and monthly leaf and stem
+ * area index by land-use category, for the two-stream surface energy balance (erf.radiation.seb_vegetation_type).
  *
  * The 20 categories of the modified IGBP MODIS land-use dataset and their values in
  * &noahmp_modis_parameters of Submodules/Noah-MP/parameters/NoahmpTable.TBL -- the table
@@ -29,8 +29,34 @@ struct NoahMPVegetationParams
     amrex::Real t_opt;    ///< TOPT   optimum transpiration air temperature [K]
     amrex::Real rs_max;   ///< RSMAX  maximum stomatal resistance [s/m]
     amrex::Real z0;       ///< Z0MVT  momentum roughness length of the vegetation [m]
+    amrex::Real vcmax25;  ///< VCMX25 maximum rate of carboxylation at 25 C [umol CO2/m^2/s]
+    amrex::Real slope;    ///< MP     slope of the conductance-photosynthesis relationship [1]
+    amrex::Real t_min;    ///< TMIN   minimum temperature for photosynthesis [K]
     amrex::Real lai[12];  ///< LAI_JAN ... LAI_DEC  monthly leaf area index [m^2/m^2]
+    amrex::Real height;   ///< HVT    height of the canopy top [m]
+    amrex::Real wind_absorption; ///< CWPVT  canopy wind absorption parameter [1/m]
+    amrex::Real sai[12];  ///< SAI_JAN ... SAI_DEC  monthly stem area index [m^2/m^2]
 };
+
+/**
+ * @name Ball-Berry parameters with one value for every vegetated MODIS category
+ * (erf.radiation.seb_stomatal_resistance = ball_berry, ERF_BallBerry.H), and the gas
+ * fractions, all of NoahmpTable.TBL. All those categories are C3 (C3PSN = 1).
+ * @{
+ */
+inline constexpr amrex::Real noahmp_co2_mm_const = amrex::Real(30.0);           ///< KC25   CO2 Michaelis-Menten constant at 25 C [Pa]
+inline constexpr amrex::Real noahmp_co2_mm_q10 = amrex::Real(2.1);              ///< AKC    its change for 10 C
+inline constexpr amrex::Real noahmp_o2_mm_const = amrex::Real(3.0e4);           ///< KO25   O2 Michaelis-Menten constant at 25 C [Pa]
+inline constexpr amrex::Real noahmp_o2_mm_q10 = amrex::Real(1.2);               ///< AKO    its change for 10 C
+inline constexpr amrex::Real noahmp_carboxylation_q10 = amrex::Real(2.4);       ///< AVCMX  change of VCMX25 for 10 C
+inline constexpr amrex::Real noahmp_leaf_conductance_min = amrex::Real(2.0e3);  ///< BP     minimum leaf conductance [umol/m^2/s]
+inline constexpr amrex::Real noahmp_quantum_efficiency = amrex::Real(0.06);     ///< QE25   quantum efficiency [umol CO2/umol photon]
+inline constexpr amrex::Real noahmp_foliage_nitrogen_max = amrex::Real(1.5);    ///< FOLNMX foliage nitrogen at which it no longer limits [%]
+inline constexpr amrex::Real noahmp_co2_fraction = amrex::Real(395.0e-06);      ///< CO2    partial pressure over that of the air
+inline constexpr amrex::Real noahmp_o2_fraction = amrex::Real(0.209);           ///< O2     partial pressure over that of the air
+/** Foliage nitrogen [%]: not in the table, set in Noah-MP's driver (BiochemVarInTransferMod). */
+inline constexpr amrex::Real noahmp_foliage_nitrogen = amrex::Real(1.0);
+/** @} */
 
 /** Number of MODIS land-use categories; categories are numbered from 1, as in Noah-MP. */
 inline constexpr int noahmp_num_vegetation_categories = 20;
@@ -42,47 +68,87 @@ inline constexpr int noahmp_num_vegetation_categories = 20;
 [[nodiscard]] inline const NoahMPVegetationParams*
 noahmp_vegetation_params (int category) noexcept
 {
-    // {RS, RGL, HS, TOPT, RSMAX, Z0MVT, {LAI_JAN, ..., LAI_DEC}}
+    // {RS, RGL, HS, TOPT, RSMAX, Z0MVT, VCMX25, MP, TMIN, {LAI_JAN, ..., LAI_DEC}, HVT, CWPVT, {SAI_JAN, ..., SAI_DEC}}
     static constexpr NoahMPVegetationParams table[noahmp_num_vegetation_categories] = {
-        {amrex::Real(125.0), amrex::Real(30.0), amrex::Real(47.35), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(1.09),  //  1 Evergreen Needleleaf Forest
-         {amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0)}},
-        {amrex::Real(150.0), amrex::Real(30.0), amrex::Real(41.69), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(1.10),  //  2 Evergreen Broadleaf Forest
-         {amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5)}},
-        {amrex::Real(150.0), amrex::Real(30.0), amrex::Real(47.35), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.85),  //  3 Deciduous Needleleaf Forest
-         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.6), amrex::Real(1.2), amrex::Real(2.0), amrex::Real(2.6), amrex::Real(1.7), amrex::Real(1.0), amrex::Real(0.5), amrex::Real(0.2), amrex::Real(0.0)}},
-        {amrex::Real(100.0), amrex::Real(30.0), amrex::Real(54.53), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.80),  //  4 Deciduous Broadleaf Forest
-         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.3), amrex::Real(1.2), amrex::Real(3.0), amrex::Real(4.7), amrex::Real(4.5), amrex::Real(3.4), amrex::Real(1.2), amrex::Real(0.3), amrex::Real(0.0), amrex::Real(0.0)}},
-        {amrex::Real(125.0), amrex::Real(30.0), amrex::Real(51.93), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.80),  //  5 Mixed Forests
-         {amrex::Real(2.0), amrex::Real(2.0), amrex::Real(2.2), amrex::Real(2.6), amrex::Real(3.5), amrex::Real(4.3), amrex::Real(4.3), amrex::Real(3.7), amrex::Real(2.6), amrex::Real(2.2), amrex::Real(2.0), amrex::Real(2.0)}},
-        {amrex::Real(300.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.20),  //  6 Closed Shrublands
-         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.3), amrex::Real(0.9), amrex::Real(2.2), amrex::Real(3.5), amrex::Real(3.5), amrex::Real(2.5), amrex::Real(0.9), amrex::Real(0.3), amrex::Real(0.0), amrex::Real(0.0)}},
-        {amrex::Real(170.0), amrex::Real(100.0), amrex::Real(39.18), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.06),  //  7 Open Shrublands
-         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.2), amrex::Real(0.6), amrex::Real(1.5), amrex::Real(2.3), amrex::Real(2.3), amrex::Real(1.7), amrex::Real(0.6), amrex::Real(0.2), amrex::Real(0.0), amrex::Real(0.0)}},
-        {amrex::Real(300.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.60),  //  8 Woody Savannas
-         {amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.4), amrex::Real(1.0), amrex::Real(2.4), amrex::Real(4.1), amrex::Real(4.1), amrex::Real(2.7), amrex::Real(1.0), amrex::Real(0.4), amrex::Real(0.2), amrex::Real(0.2)}},
-        {amrex::Real(70.0), amrex::Real(65.0), amrex::Real(54.53), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.50),  //  9 Savannas
-         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.5), amrex::Real(0.8), amrex::Real(1.8), amrex::Real(3.6), amrex::Real(3.8), amrex::Real(2.1), amrex::Real(0.9), amrex::Real(0.5), amrex::Real(0.3), amrex::Real(0.3)}},
-        {amrex::Real(40.0), amrex::Real(100.0), amrex::Real(36.35), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.12),  // 10 Grasslands
-         {amrex::Real(0.4), amrex::Real(0.5), amrex::Real(0.6), amrex::Real(0.7), amrex::Real(1.2), amrex::Real(3.0), amrex::Real(3.5), amrex::Real(1.5), amrex::Real(0.7), amrex::Real(0.6), amrex::Real(0.5), amrex::Real(0.4)}},
-        {amrex::Real(70.0), amrex::Real(65.0), amrex::Real(55.97), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.30),  // 11 Permanent wetlands
-         {amrex::Real(0.2), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.5), amrex::Real(1.5), amrex::Real(2.9), amrex::Real(3.5), amrex::Real(2.7), amrex::Real(1.2), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.2)}},
-        {amrex::Real(40.0), amrex::Real(100.0), amrex::Real(36.25), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.15),  // 12 Croplands
-         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(1.0), amrex::Real(2.0), amrex::Real(3.0), amrex::Real(3.0), amrex::Real(1.5), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)}},
-        {amrex::Real(200.0), amrex::Real(999.0), amrex::Real(999.0), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(1.00),  // 13 Urban and Built-Up
+        {amrex::Real(125.0), amrex::Real(30.0), amrex::Real(47.35), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(1.09), amrex::Real(50.0), amrex::Real(6.0), amrex::Real(265.0),  //  1 Evergreen Needleleaf Forest
+         {amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0), amrex::Real(4.0)},
+         amrex::Real(20.00), amrex::Real(0.18),
+         {amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.6), amrex::Real(0.6), amrex::Real(0.7), amrex::Real(0.6), amrex::Real(0.5)}},
+        {amrex::Real(150.0), amrex::Real(30.0), amrex::Real(41.69), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(1.10), amrex::Real(60.0), amrex::Real(9.0), amrex::Real(273.0),  //  2 Evergreen Broadleaf Forest
+         {amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5), amrex::Real(4.5)},
+         amrex::Real(20.00), amrex::Real(0.67),
+         {amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5), amrex::Real(0.5)}},
+        {amrex::Real(150.0), amrex::Real(30.0), amrex::Real(47.35), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.85), amrex::Real(60.0), amrex::Real(6.0), amrex::Real(268.0),  //  3 Deciduous Needleleaf Forest
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.6), amrex::Real(1.2), amrex::Real(2.0), amrex::Real(2.6), amrex::Real(1.7), amrex::Real(1.0), amrex::Real(0.5), amrex::Real(0.2), amrex::Real(0.0)},
+         amrex::Real(18.00), amrex::Real(0.18),
+         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.7), amrex::Real(1.3), amrex::Real(1.2), amrex::Real(1.0), amrex::Real(0.8), amrex::Real(0.6), amrex::Real(0.5)}},
+        {amrex::Real(100.0), amrex::Real(30.0), amrex::Real(54.53), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.80), amrex::Real(60.0), amrex::Real(9.0), amrex::Real(273.0),  //  4 Deciduous Broadleaf Forest
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.3), amrex::Real(1.2), amrex::Real(3.0), amrex::Real(4.7), amrex::Real(4.5), amrex::Real(3.4), amrex::Real(1.2), amrex::Real(0.3), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(16.00), amrex::Real(0.67),
+         {amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.9), amrex::Real(1.2), amrex::Real(1.6), amrex::Real(1.4), amrex::Real(0.6), amrex::Real(0.4)}},
+        {amrex::Real(125.0), amrex::Real(30.0), amrex::Real(51.93), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.80), amrex::Real(55.0), amrex::Real(9.0), amrex::Real(268.0),  //  5 Mixed Forests
+         {amrex::Real(2.0), amrex::Real(2.0), amrex::Real(2.2), amrex::Real(2.6), amrex::Real(3.5), amrex::Real(4.3), amrex::Real(4.3), amrex::Real(3.7), amrex::Real(2.6), amrex::Real(2.2), amrex::Real(2.0), amrex::Real(2.0)},
+         amrex::Real(16.00), amrex::Real(0.29),
+         {amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.7), amrex::Real(0.8), amrex::Real(1.0), amrex::Real(1.0), amrex::Real(0.5), amrex::Real(0.4)}},
+        {amrex::Real(300.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.20), amrex::Real(40.0), amrex::Real(9.0), amrex::Real(273.0),  //  6 Closed Shrublands
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.3), amrex::Real(0.9), amrex::Real(2.2), amrex::Real(3.5), amrex::Real(3.5), amrex::Real(2.5), amrex::Real(0.9), amrex::Real(0.3), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(1.10), amrex::Real(1.00),
+         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.6), amrex::Real(0.9), amrex::Real(1.2), amrex::Real(0.9), amrex::Real(0.4), amrex::Real(0.3)}},
+        {amrex::Real(170.0), amrex::Real(100.0), amrex::Real(39.18), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.06), amrex::Real(40.0), amrex::Real(9.0), amrex::Real(273.0),  //  7 Open Shrublands
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.2), amrex::Real(0.6), amrex::Real(1.5), amrex::Real(2.3), amrex::Real(2.3), amrex::Real(1.7), amrex::Real(0.6), amrex::Real(0.2), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(1.10), amrex::Real(2.00),
+         {amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.4), amrex::Real(0.6), amrex::Real(0.8), amrex::Real(0.7), amrex::Real(0.3), amrex::Real(0.2)}},
+        {amrex::Real(300.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.60), amrex::Real(40.0), amrex::Real(9.0), amrex::Real(273.0),  //  8 Woody Savannas
+         {amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.4), amrex::Real(1.0), amrex::Real(2.4), amrex::Real(4.1), amrex::Real(4.1), amrex::Real(2.7), amrex::Real(1.0), amrex::Real(0.4), amrex::Real(0.2), amrex::Real(0.2)},
+         amrex::Real(13.00), amrex::Real(1.30),
+         {amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.7), amrex::Real(1.2), amrex::Real(1.4), amrex::Real(1.1), amrex::Real(0.5), amrex::Real(0.4)}},
+        {amrex::Real(70.0), amrex::Real(65.0), amrex::Real(54.53), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.50), amrex::Real(40.0), amrex::Real(9.0), amrex::Real(273.0),  //  9 Savannas
+         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.5), amrex::Real(0.8), amrex::Real(1.8), amrex::Real(3.6), amrex::Real(3.8), amrex::Real(2.1), amrex::Real(0.9), amrex::Real(0.5), amrex::Real(0.3), amrex::Real(0.3)},
+         amrex::Real(10.00), amrex::Real(1.00),
+         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(0.8), amrex::Real(1.2), amrex::Real(1.3), amrex::Real(0.7), amrex::Real(0.4), amrex::Real(0.4)}},
+        {amrex::Real(40.0), amrex::Real(100.0), amrex::Real(36.35), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.12), amrex::Real(40.0), amrex::Real(9.0), amrex::Real(273.0),  // 10 Grasslands
+         {amrex::Real(0.4), amrex::Real(0.5), amrex::Real(0.6), amrex::Real(0.7), amrex::Real(1.2), amrex::Real(3.0), amrex::Real(3.5), amrex::Real(1.5), amrex::Real(0.7), amrex::Real(0.6), amrex::Real(0.5), amrex::Real(0.4)},
+         amrex::Real(1.00), amrex::Real(5.00),
+         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(0.8), amrex::Real(1.3), amrex::Real(1.1), amrex::Real(0.4), amrex::Real(0.4), amrex::Real(0.4)}},
+        {amrex::Real(70.0), amrex::Real(65.0), amrex::Real(55.97), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.30), amrex::Real(50.0), amrex::Real(9.0), amrex::Real(268.0),  // 11 Permanent wetlands
+         {amrex::Real(0.2), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.5), amrex::Real(1.5), amrex::Real(2.9), amrex::Real(3.5), amrex::Real(2.7), amrex::Real(1.2), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.2)},
+         amrex::Real(5.00), amrex::Real(1.17),
+         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(0.6), amrex::Real(0.9), amrex::Real(0.9), amrex::Real(0.6), amrex::Real(0.4), amrex::Real(0.3)}},
+        {amrex::Real(40.0), amrex::Real(100.0), amrex::Real(36.25), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.15), amrex::Real(80.0), amrex::Real(9.0), amrex::Real(273.0),  // 12 Croplands
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(1.0), amrex::Real(2.0), amrex::Real(3.0), amrex::Real(3.0), amrex::Real(1.5), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(2.00), amrex::Real(1.67),
+         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(0.5), amrex::Real(0.4), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3)}},
+        {amrex::Real(200.0), amrex::Real(999.0), amrex::Real(999.0), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(1.00), amrex::Real(0.0), amrex::Real(9.0), amrex::Real(0.0),  // 13 Urban and Built-Up
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(15.00), amrex::Real(1.67),
          {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)}},
-        {amrex::Real(40.0), amrex::Real(100.0), amrex::Real(36.25), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.14),  // 14 cropland/natural vegetation mosaic
-         {amrex::Real(0.2), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(1.1), amrex::Real(2.5), amrex::Real(3.2), amrex::Real(2.2), amrex::Real(1.1), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.2)}},
-        {amrex::Real(999.0), amrex::Real(999.0), amrex::Real(999.0), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.00),  // 15 Snow and Ice
+        {amrex::Real(40.0), amrex::Real(100.0), amrex::Real(36.25), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.14), amrex::Real(60.0), amrex::Real(9.0), amrex::Real(273.0),  // 14 cropland/natural vegetation mosaic
+         {amrex::Real(0.2), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(1.1), amrex::Real(2.5), amrex::Real(3.2), amrex::Real(2.2), amrex::Real(1.1), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.2)},
+         amrex::Real(1.50), amrex::Real(1.67),
+         {amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.4), amrex::Real(0.6), amrex::Real(0.9), amrex::Real(0.7), amrex::Real(0.3), amrex::Real(0.3), amrex::Real(0.3)}},
+        {amrex::Real(999.0), amrex::Real(999.0), amrex::Real(999.0), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.00), amrex::Real(0.0), amrex::Real(9.0), amrex::Real(0.0),  // 15 Snow and Ice
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(0.00), amrex::Real(0.18),
          {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)}},
-        {amrex::Real(999.0), amrex::Real(999.0), amrex::Real(999.0), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.00),  // 16 Barren or Sparsely Vegetated
+        {amrex::Real(999.0), amrex::Real(999.0), amrex::Real(999.0), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.00), amrex::Real(0.0), amrex::Real(9.0), amrex::Real(0.0),  // 16 Barren or Sparsely Vegetated
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(0.00), amrex::Real(0.18),
          {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)}},
-        {amrex::Real(100.0), amrex::Real(30.0), amrex::Real(51.75), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.00),  // 17 Water
+        {amrex::Real(100.0), amrex::Real(30.0), amrex::Real(51.75), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.00), amrex::Real(0.0), amrex::Real(9.0), amrex::Real(0.0),  // 17 Water
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(0.00), amrex::Real(0.18),
          {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)}},
-        {amrex::Real(150.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.30),  // 18 Wooded Tundra
-         {amrex::Real(1.0), amrex::Real(1.0), amrex::Real(1.1), amrex::Real(1.3), amrex::Real(1.7), amrex::Real(2.1), amrex::Real(2.1), amrex::Real(1.8), amrex::Real(1.3), amrex::Real(1.1), amrex::Real(1.0), amrex::Real(1.0)}},
-        {amrex::Real(150.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.20),  // 19 Mixed Tundra
-         {amrex::Real(0.6), amrex::Real(0.6), amrex::Real(0.7), amrex::Real(0.8), amrex::Real(1.2), amrex::Real(1.8), amrex::Real(1.8), amrex::Real(1.3), amrex::Real(0.8), amrex::Real(0.7), amrex::Real(0.6), amrex::Real(0.6)}},
-        {amrex::Real(200.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.03),  // 20 Barren Tundra
+        {amrex::Real(150.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.30), amrex::Real(50.0), amrex::Real(9.0), amrex::Real(268.0),  // 18 Wooded Tundra
+         {amrex::Real(1.0), amrex::Real(1.0), amrex::Real(1.1), amrex::Real(1.3), amrex::Real(1.7), amrex::Real(2.1), amrex::Real(2.1), amrex::Real(1.8), amrex::Real(1.3), amrex::Real(1.1), amrex::Real(1.0), amrex::Real(1.0)},
+         amrex::Real(4.00), amrex::Real(0.67),
+         {amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.2), amrex::Real(0.4), amrex::Real(0.6), amrex::Real(0.8), amrex::Real(0.7), amrex::Real(0.3), amrex::Real(0.2)}},
+        {amrex::Real(150.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.20), amrex::Real(50.0), amrex::Real(9.0), amrex::Real(268.0),  // 19 Mixed Tundra
+         {amrex::Real(0.6), amrex::Real(0.6), amrex::Real(0.7), amrex::Real(0.8), amrex::Real(1.2), amrex::Real(1.8), amrex::Real(1.8), amrex::Real(1.3), amrex::Real(0.8), amrex::Real(0.7), amrex::Real(0.6), amrex::Real(0.6)},
+         amrex::Real(2.00), amrex::Real(1.00),
+         {amrex::Real(0.1), amrex::Real(0.1), amrex::Real(0.1), amrex::Real(0.1), amrex::Real(0.1), amrex::Real(0.2), amrex::Real(0.4), amrex::Real(0.6), amrex::Real(0.7), amrex::Real(0.5), amrex::Real(0.3), amrex::Real(0.2)}},
+        {amrex::Real(200.0), amrex::Real(100.0), amrex::Real(42.00), amrex::Real(298.0), amrex::Real(5000.0), amrex::Real(0.03), amrex::Real(50.0), amrex::Real(9.0), amrex::Real(268.0),  // 20 Barren Tundra
+         {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)},
+         amrex::Real(0.50), amrex::Real(0.18),
          {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)}},
     };
     if (category < 1 || category > noahmp_num_vegetation_categories) { return nullptr; }
@@ -106,15 +172,15 @@ noahmp_has_vegetation (const NoahMPVegetationParams& params) noexcept
 }
 
 /**
- * @brief Leaf area index of @p params on day of year @p day, interpolated between the
+ * @brief One of the table's @p monthly series on day of year @p day, interpolated between the
  * monthly values as Noah-MP does for its table-LAI options (PhenologyMainMod): month
  * index 12 * day / days_in_year, linear between the two nearest months, wrapping December
  * to January. In the southern hemisphere Noah-MP shifts the day by half a year first;
  * pass @p southern = true for that.
  */
 [[nodiscard]] inline amrex::Real
-noahmp_leaf_area_index (const NoahMPVegetationParams& params, amrex::Real day,
-                        amrex::Real days_in_year, bool southern) noexcept
+noahmp_monthly_index (const amrex::Real (&monthly)[12], amrex::Real day,
+                      amrex::Real days_in_year, bool southern) noexcept
 {
     amrex::Real d = day;
     if (southern) {
@@ -130,7 +196,23 @@ noahmp_leaf_area_index (const NoahMPVegetationParams& params, amrex::Real day,
     const amrex::Real w2 = amrex::Real(1.0) - w1;
     if (m1 < 1)  { m1 = 12; }
     if (m2 > 12) { m2 = 1; }
-    return w1 * params.lai[m1 - 1] + w2 * params.lai[m2 - 1];
+    return w1 * monthly[m1 - 1] + w2 * monthly[m2 - 1];
+}
+
+/** @brief Leaf area index of @p params on day of year @p day (noahmp_monthly_index). */
+[[nodiscard]] inline amrex::Real
+noahmp_leaf_area_index (const NoahMPVegetationParams& params, amrex::Real day,
+                        amrex::Real days_in_year, bool southern) noexcept
+{
+    return noahmp_monthly_index(params.lai, day, days_in_year, southern);
+}
+
+/** @brief Stem area index of @p params on day of year @p day (noahmp_monthly_index). */
+[[nodiscard]] inline amrex::Real
+noahmp_stem_area_index (const NoahMPVegetationParams& params, amrex::Real day,
+                        amrex::Real days_in_year, bool southern) noexcept
+{
+    return noahmp_monthly_index(params.sai, day, days_in_year, southern);
 }
 
 /**
@@ -189,6 +271,18 @@ noahmp_leaf_area_index_at (const NoahMPVegetationParams& params, double epoch_ti
     amrex::Real day = 0.0, days_in_year = 0.0;
     if (!noahmp_day_of_year(date, day, days_in_year)) { return false; }
     lai = noahmp_leaf_area_index(params, day, days_in_year, southern);
+    return true;
+}
+
+/** @brief The stem area index at the same kind of date (see noahmp_leaf_area_index_at). */
+[[nodiscard]] inline bool
+noahmp_stem_area_index_at (const NoahMPVegetationParams& params, double epoch_time,
+                           bool southern, amrex::Real& sai, std::string& date)
+{
+    date = getTimestamp(epoch_time, "%Y-%m-%d %H:%M:%S", false);
+    amrex::Real day = 0.0, days_in_year = 0.0;
+    if (!noahmp_day_of_year(date, day, days_in_year)) { return false; }
+    sai = noahmp_stem_area_index(params, day, days_in_year, southern);
     return true;
 }
 

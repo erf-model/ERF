@@ -17,6 +17,9 @@
     bool T_pert_is_airtemp = true; pp_prob.query("T_pert_is_airtemp", T_pert_is_airtemp);
     bool perturb_rho = true; pp_prob.query("perturb_rho", perturb_rho);
 
+    // On an anelastic level the density is held at its base state
+    const bool fixed_rho = (sc.fixed_density[lev] == 1);
+
     bool do_moist_bubble = false; pp_prob.query("do_moist_bubble", do_moist_bubble);
     do_moist_bubble &= (sc.moisture_type != MoistureType::None);
 
@@ -133,16 +136,24 @@
             Real T_back   = getTgivenPandTh(p_back[k], theta_back[k], RdoCp);
             Real rho_back = p_back[k]/(R_d*T_back*(one_d + RvoRd*q_v_back[k]));
 
-            // This version perturbs rho but not p
-            state_pert(i, j, k, RhoTheta_comp) = rho*theta_total - rho_back*theta_back[k]*(one_d + RvoRd*q_v_back[k]);
-            state_pert(i, j, k, Rho_comp)      = rho - rho_back*(one_d + qt_init);
+            // A fixed density drops the Rho perturbation (ERF_InitCustomPertState.cpp), so there
+            //    the state keeps its density and takes the bubble's theta and mixing ratios
+            const Real rho_new = fixed_rho ? state(i,j,k,Rho_comp) : rho;
+
+            if (fixed_rho) {
+                state_pert(i, j, k, RhoTheta_comp) = rho_new*theta_total - state(i,j,k,RhoTheta_comp);
+            } else {
+                // This version perturbs rho but not p
+                state_pert(i, j, k, RhoTheta_comp) = rho*theta_total - rho_back*theta_back[k]*(one_d + RvoRd*q_v_back[k]);
+                state_pert(i, j, k, Rho_comp)      = rho - rho_back*(one_d + qt_init);
+            }
 
             // Set scalar = 0 everywhere
             state_pert(i, j, k, RhoScalar_comp) = zero_d;
 
             // mean states
-            state_pert(i, j, k, RhoQ1_comp) = rho*q_v_hot;
-            state_pert(i, j, k, RhoQ2_comp) = rho*(qt_init - q_v_hot);
+            state_pert(i, j, k, RhoQ1_comp) = rho_new*q_v_hot;
+            state_pert(i, j, k, RhoQ2_comp) = rho_new*(qt_init - q_v_hot);
 
             // Cold microphysics are present
             if (split_condensate) {
@@ -200,7 +211,9 @@
                 theta_perturbed = Tbar_hse*std::pow(p_0/p_hse(i,j,k), rdOcp) + dT;
             }
 
-            if (perturb_rho)
+            // A fixed density drops the Rho perturbation (ERF_InitCustomPertState.cpp), so there
+            //    the bubble is always carried by rho*theta
+            if (perturb_rho && !fixed_rho)
             {
                 // this version perturbs rho but not p (i.e., rho*theta)
                 // - hydrostatic rebalance is needed (TODO: is this true?)

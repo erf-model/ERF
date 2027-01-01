@@ -12,6 +12,7 @@
 #include <string>
 
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
 #include "ERF_ReadFromWRFInput.H"
 #include "AMReX_ParmParse.H"
 #include "AMReX_PlotFileUtil.H"
@@ -269,7 +270,9 @@ ERF::WriteCheckpointFile () const
        // fixed dt and fixed fast dt given in the inputs and those the run reached (lower if the
        // limit lowered them), so a restart with the same inputs continues with exactly the
        // same dt and does not check the restored grids again
-       if (fixed_dt_cfl_limit && fixed_dt_input[0] > 0.0) {
+       // With erf.advance_atmosphere = false the fixed dt was not checked: write nothing, so a
+       // restart that advances the atmosphere checks it
+       if (fixed_dt_cfl_limit && fixed_dt_input[0] > 0.0 && solverChoice.advance_atmosphere) {
            std::string FixedDtFileName(checkpointname + "/fixed_dt_cfl_limit");
            std::ofstream FixedDtFile;
            FixedDtFile.open(FixedDtFileName.c_str(), std::ofstream::out   |
@@ -599,7 +602,7 @@ ERF::WriteCheckpointFile () const
         }
 
         // The lagged microphysical heating (erf.lagged_mp_heating)
-        if (solverChoice.lagged_mp_heating && mp_heating[lev]) {
+        if (mp_preview_at(lev) && mp_heating[lev]) {
             VisMF::Write(*mp_heating[lev], amrex::MultiFabFileFullPrefix(lev, checkpointname, "Level_", "MPHeating"));
         }
 
@@ -888,6 +891,9 @@ ERF::WriteCheckpointFile () const
 
      // The wrfinput land and soil fields that no land model takes (none for most runs)
      wrf_surface_fields.write_checkpoint(checkpointname, finest_level+1);
+
+    // The maps a level that follows the fire takes its new cells from (erf.regrid_keep_file_maps)
+    for (int lev = 1; lev <= finest_level; ++lev) { write_file_maps(lev, checkpointname); }
 
 #ifdef ERF_USE_FIRE
     // The fire: the engine's state (FireEngine::write_checkpoint), then the
@@ -1804,11 +1810,13 @@ ERF::ReadCheckpointFile ()
         // would trip the grid-ratio check or VisMF's BoxArray check instead.
         // Refused whichever level the fire grid is on: only level 0 is re-made,
         // but no restart of a fire on a finer level with level 0 re-made has
-        // been tested.
-        if (m_fire_coupler) {
-            unsupported.push_back("the fire model (its fire grid is built from the run's level "
-                                  "boxes and its state is still read onto them; refused whichever "
-                                  "level the fire grid is on)");
+        // been tested. With erf.fire.region the fire grid has boxes of its own,
+        // which do not depend on the level's, and the lagged fluxes on the
+        // level's boxes are copied onto the new ones (FireCoupler::read_checkpoint).
+        if (m_fire_coupler && m_fire_coupler->params().region.empty()) {
+            unsupported.push_back("the fire model without erf.fire.region (its fire grid is built "
+                                  "from the run's level boxes and its state is still read onto them; "
+                                  "refused whichever level the fire grid is on)");
         }
 #endif
 #ifdef ERF_USE_FLOOD
@@ -2445,7 +2453,7 @@ ERF::ReadCheckpointFile ()
 
         // The lagged microphysical heating. Without it (a checkpoint from a run without
         // erf.lagged_mp_heating) it stays zero, and the first step heats impulsively.
-        if (solverChoice.lagged_mp_heating) {
+        if (mp_preview_at(lev)) {
             if (!read_checkpoint_mf_if_present(*mp_heating[lev],
                     MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "MPHeating"),
                     lev, 0, 0, 1, IntVect(0))) {
@@ -2823,8 +2831,9 @@ ERF::ReadCheckpointFile ()
     // The fixed dt of the run that wrote the checkpoint, if the inputs still give the same fixed
     // dt on every level: restored exactly (lowered if the CFL limit lowered it).  With the same
     // erf.cfl the restored grids are taken as checked, so the restart continues exactly as the
-    // run would have; with a different erf.cfl, ComputeDt checks them again
-    if (fixed_dt_cfl_limit && fixed_dt[0] > zero &&
+    // run would have; with a different erf.cfl, ComputeDt checks them again.  With
+    // erf.advance_atmosphere = false the fixed dt of the inputs is kept: no limit applies to it
+    if (fixed_dt_cfl_limit && fixed_dt[0] > zero && solverChoice.advance_atmosphere &&
         erf_checkpoint::file_exists_on_io(restart_chkfile + "/fixed_dt_cfl_limit")) {
         Vector<char> FixedDtCharPtr;
         ParallelDescriptor::ReadAndBcastFile(restart_chkfile + "/fixed_dt_cfl_limit", FixedDtCharPtr);
