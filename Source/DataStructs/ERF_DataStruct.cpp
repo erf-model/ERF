@@ -2014,19 +2014,53 @@ SolverChoice::init_params (int max_level, std::string pp_prefix)
                          "contains the data which will be interpolated onto the fine mesh. There has to a entry ensemble.coarse_bckgnd_data_file "
                          "which contains the filename in the inputs.");
         }
-        pp_ens.queryAdd("ens_pert_amplitude", ens_pert_amplitude);
-        if(ens_pert_amplitude <= 0.0) {
-            amrex::Error("You are using initialization for ensemble simulations using the inputs option "
-                         "ensemble.is_init_for_ensemble=true. In this case, there has to be an option "
-                         "ensemble.ens_pert_amplitude which is the value of the amplitude of the perturbation  "
-                         "to be added to the background state and has to be greater than 0.0");
+        // Standard deviation of the perturbation of each variable, in the units of the
+        // variable.  A variable with the value 0 is not perturbed.
+        pp_ens.queryAdd("ens_pert_std_rho",   ens_pert_std_rho);
+        pp_ens.queryAdd("ens_pert_std_theta", ens_pert_std_theta);
+        pp_ens.queryAdd("ens_pert_std_u",     ens_pert_std_u);
+        pp_ens.queryAdd("ens_pert_std_v",     ens_pert_std_v);
+        pp_ens.queryAdd("ens_pert_std_w",     ens_pert_std_w);
+        pp_ens.queryAdd("ens_pert_std_qv",    ens_pert_std_qv);
+        pp_ens.queryAdd("ens_pert_std_qc",    ens_pert_std_qc);
+        pp_ens.queryAdd("ens_pert_std_qrain", ens_pert_std_qrain);
+        if(ens_pert_std_rho < 0.0 || ens_pert_std_theta < 0.0 ||
+           ens_pert_std_u   < 0.0 || ens_pert_std_v     < 0.0 ||
+           ens_pert_std_w   < 0.0 || ens_pert_std_qv    < 0.0 ||
+           ens_pert_std_qc  < 0.0 || ens_pert_std_qrain < 0.0) {
+            amrex::Error("The standard deviations of the ensemble perturbations, ensemble.ens_pert_std_rho, "
+                         "_theta, _u, _v, _w, _qv, _qc and _qrain, cannot be negative");
         }
-        pp_ens.queryAdd("ens_pert_correlated_radius", ens_pert_correlated_radius);
-        if(ens_pert_correlated_radius <= 0.0) {
+        if(ens_pert_std_rho == 0.0 && ens_pert_std_theta == 0.0 &&
+           ens_pert_std_u   == 0.0 && ens_pert_std_v     == 0.0 &&
+           ens_pert_std_w   == 0.0 && ens_pert_std_qv    == 0.0 &&
+           ens_pert_std_qc  == 0.0 && ens_pert_std_qrain == 0.0) {
+            amrex::Error("You are using initialization for ensemble simulations using the inputs option "
+                         "ensemble.is_init_for_ensemble=true. In this case, the standard deviation of the "
+                         "perturbation added to the background state has to be greater than 0.0 for at "
+                         "least one variable. Set one or more of ensemble.ens_pert_std_rho [kg/m3], "
+                         "ensemble.ens_pert_std_theta [K], ensemble.ens_pert_std_u, ensemble.ens_pert_std_v, "
+                         "ensemble.ens_pert_std_w [m/s], ensemble.ens_pert_std_qv, ensemble.ens_pert_std_qc "
+                         "and ensemble.ens_pert_std_qrain [kg/kg]");
+        }
+        // Correlation lengths of the perturbation: the covariance is exp(-d^2/(2 L^2)) in each
+        // direction. ens_pert_cor_L is the length in every direction; the per-direction
+        // options replace it in their own direction.
+        pp_ens.queryAdd("ens_pert_cor_L", ens_pert_cor_L);
+        ens_pert_cor_Lx = ens_pert_cor_L;
+        ens_pert_cor_Ly = ens_pert_cor_L;
+        ens_pert_cor_Lz = ens_pert_cor_L;
+        pp_ens.queryAdd("ens_pert_cor_Lx", ens_pert_cor_Lx);
+        pp_ens.queryAdd("ens_pert_cor_Ly", ens_pert_cor_Ly);
+        pp_ens.queryAdd("ens_pert_cor_Lz", ens_pert_cor_Lz);
+        if(ens_pert_cor_Lx <= 0.0 ||
+           ens_pert_cor_Ly <= 0.0 ||
+           ens_pert_cor_Lz <= 0.0) {
             amrex::Error("You are using initialization with spatially correlated perturbations using the inputs option "
-                         "ensemble.is_init_for_ensemble=true. In this case, there has to be an option "
-                         "ensemble.ens_pert_correlated_radius which is the value of the the spatial correlation radius, "
-                         "and has to be greater than 0.0");
+                         "ensemble.is_init_for_ensemble=true. In this case, the correlation length of the perturbation "
+                         "has to be given in every direction and has to be greater than 0.0. Set ensemble.ens_pert_cor_Lx, "
+                         "ensemble.ens_pert_cor_Ly and ensemble.ens_pert_cor_Lz, or set "
+                         "ensemble.ens_pert_cor_L to use one value in every direction");
         }
     }
 }
