@@ -12,19 +12,6 @@ namespace fs = std::filesystem;
 
 void ApplyNeumannBCs (const Geometry& geom, MultiFab& mf_cc);
 
-Vector<Real>
-perturb_scale =
-{
-    0.01,       // density [kg/m3]
-    1.0,        // theta [K]
-    1.0,        // u [m/s]
-    1.0,        // v [m/s]
-    0.5,        // w [m/s]
-    1.0e-6,     // qv [kg/kg]
-    1.0e-6,      // qc [kg/kg]
-    1.0e-6      // qrain [kg/kg]
-};
-
 /**
  * Create a cell-centered MultiFab of random perturbations for one AMR level.
  *
@@ -59,57 +46,7 @@ ERF::create_random_perturbations (const int lev,
 }
 
 /**
- * Normalize each component of a perturbation MultiFab by its global RMS value.
- *
- * @param mf_cc_pert MultiFab whose components are normalized in place
- */
-void NormalizeMultiFabRMS_PerComponent (MultiFab& mf_cc_pert)
-{
-    const int ncomp = mf_cc_pert.nComp();
-
-    for (int n = 0; n < ncomp; ++n)
-    {
-        // 1. Set up AMReX reduction (sum of squares + count)
-        ReduceOps<ReduceOpSum, ReduceOpSum> reduce_op;
-        ReduceData<Real, Long> reduce_data(reduce_op);
-        using ReduceTuple = typename decltype(reduce_data)::Type;
-
-        // 2. Loop over tiles and accumulate
-        for (MFIter mfi(mf_cc_pert, TilingIfNotGPU()); mfi.isValid(); ++mfi)
-        {
-            const Box& bx = mfi.tilebox();
-            auto const& arr = mf_cc_pert.const_array(mfi);
-
-            reduce_op.eval(bx, reduce_data,
-                [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
-                {
-                    Real v = arr(i, j, k, n);
-                    return { v * v, 1L };
-                });
-        }
-
-        // 3. Retrieve results (includes implicit GPU sync + host copy)
-        auto rv      = reduce_data.value(reduce_op);
-        Real h_sumsq = amrex::get<0>(rv);
-        Long h_count = amrex::get<1>(rv);
-
-        // 4. Sum across MPI ranks
-        ParallelDescriptor::ReduceRealSum(h_sumsq);
-        ParallelDescriptor::ReduceLongSum(h_count);
-
-        // 5. Compute RMS and normalize
-        if (h_count > 0)
-        {
-            Real rms = std::sqrt(h_sumsq / static_cast<Real>(h_count));
-            if (rms > zero) {
-                mf_cc_pert.mult(one / rms, n, 1);
-            }
-        }
-    }
-}
-
-/**
- * Apply 3D isotropic/anisotropic Gaussian smoothing to cell-centered perturbations.
+ * Apply 3D Gaussian smoothing to cell-centered perturbations, with a correlation length per direction.
  *
  * @param lev Integer specifying the current level
  * @param mf_cc_pert MultiFab containing perturbations to smooth in place
@@ -123,11 +60,17 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
     const Real dy = gm.CellSize(1);
     const Real dz = gm.CellSize(2);
 
-    const Real sigma = solverChoice.ens_pert_correlated_radius;
+    // The inputs give the correlation length L of the perturbation in each direction, i.e. the
+    // covariance is exp(-d^2/(2 L^2)). The covariance of smoothed white noise is the kernel
+    // convolved with itself, which is wider than the kernel by sqrt(2), so the standard
+    // deviation of the Gaussian kernel is L/sqrt(2).
+    const Real sigma_x = solverChoice.ens_pert_cor_Lx / std::sqrt(Real(2.0));
+    const Real sigma_y = solverChoice.ens_pert_cor_Ly / std::sqrt(Real(2.0));
+    const Real sigma_z = solverChoice.ens_pert_cor_Lz / std::sqrt(Real(2.0));
 
-    const int rx = static_cast<int>(std::ceil(3.0 * sigma / dx));
-    const int ry = static_cast<int>(std::ceil(3.0 * sigma / dy));
-    const int rz = static_cast<int>(std::ceil(3.0 * sigma / dz));
+    const int rx = static_cast<int>(std::ceil(3.0 * sigma_x / dx));
+    const int ry = static_cast<int>(std::ceil(3.0 * sigma_y / dy));
+    const int rz = static_cast<int>(std::ceil(3.0 * sigma_z / dz));
 
     const int ncomp = mf_cc_pert.nComp();
 
@@ -144,9 +87,9 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
         return w;
     };
 
-    Vector<Real> wx_h = compute_1d_weights(rx, dx, sigma);
-    Vector<Real> wy_h = compute_1d_weights(ry, dy, sigma);
-    Vector<Real> wz_h = compute_1d_weights(rz, dz, sigma);
+    Vector<Real> wx_h = compute_1d_weights(rx, dx, sigma_x);
+    Vector<Real> wy_h = compute_1d_weights(ry, dy, sigma_y);
+    Vector<Real> wz_h = compute_1d_weights(rz, dz, sigma_z);
 
     Gpu::DeviceVector<Real> wx_d(wx_h.size()), wy_d(wy_h.size()), wz_d(wz_h.size());
     Gpu::copy(Gpu::hostToDevice, wx_h.begin(), wx_h.end(), wx_d.begin());
@@ -157,22 +100,61 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
     Real const* wy = wy_d.data();
     Real const* wz = wz_d.data();
 
-    // Temp MultiFab for separable intermediate states.  Each pass reads up to rx, ry or rz
-    // cells past the box; past a non-periodic domain face those cells are extended from the
-    // face (zero gradient), as nothing else fills them.
+    // The smoothing needs noise up to rx, ry or rz cells past the domain.  In a periodic
+    // direction that is the periodic image.  Past a non-periodic domain face there is no data,
+    // so the noise is extended there with independent random numbers of the same distribution:
+    // the smoothing is done on the domain grown by the stencil half-width in the non-periodic
+    // directions, and only the part inside the domain is kept.  The smoothed perturbations then
+    // have the same variance and the same Gaussian covariance at a domain face as in the
+    // interior.  (Extending the noise at the face with zero gradient instead gives the cell at
+    // the face a large part of the kernel weight, and the variance near the face grows by
+    // several times.)
+    const Box& domain = gm.Domain();
+    Box domain_ext = domain;
+    if (!gm.isPeriodic(0)) { domain_ext.grow(0, rx); }
+    if (!gm.isPeriodic(1)) { domain_ext.grow(1, ry); }
+    if (!gm.isPeriodic(2)) { domain_ext.grow(2, rz); }
+
+    BoxArray ba_ext(domain_ext);
+    ba_ext.maxSize(maxGridSize(lev));
+    DistributionMapping dm_ext(ba_ext);
+
+    // The periodic directions are not grown, so the periodicity of the domain is also the
+    // periodicity of the grown domain.
+    const Periodicity period = gm.periodicity();
+
     IntVect ngrow(AMREX_D_DECL(rx, ry, rz));
-    MultiFab mf_tmp(mf_cc_pert.boxArray(), mf_cc_pert.DistributionMap(), ncomp, ngrow);
+    MultiFab mf_ext(ba_ext, dm_ext, ncomp, 0);
+    MultiFab mf_tmp(ba_ext, dm_ext, ncomp, ngrow);
+
+    // Noise on the grown domain: same distribution as in create_random_perturbations.  Inside
+    // the domain it is then replaced by the noise that was passed in.
+    for (MFIter mfi(mf_ext, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        auto const& ext_arr = mf_ext.array(mfi);
+        ParallelForRNG(bx, ncomp,
+        [=] AMREX_GPU_DEVICE (int i, int j, int k, int n, const RandomEngine& engine) noexcept
+        {
+            ext_arr(i,j,k,n) = Real(2.0) * Random(engine) - Real(1.0);
+        });
+    }
+    mf_ext.ParallelCopy(mf_cc_pert, 0, 0, ncomp);
+
+    // Temp MultiFab for separable intermediate states.  Each pass reads up to rx, ry or rz
+    // cells past the box.  Cells past a non-periodic face of the grown domain are set to zero:
+    // they only enter the result in the cells outside the domain, which are not kept.
     auto fill_tmp = [&] () {
-        MultiFab::Copy(mf_tmp, mf_cc_pert, 0, 0, ncomp, 0);
-        ApplyNeumannBCs(gm, mf_tmp);
+        mf_tmp.setVal(zero);
+        MultiFab::Copy(mf_tmp, mf_ext, 0, 0, ncomp, 0);
+        mf_tmp.FillBoundary(period);
     };
 
     // --- Pass 1: X Direction ---
     fill_tmp();
-    for (MFIter mfi(mf_cc_pert, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(mf_ext, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         auto const& in  = mf_tmp.const_array(mfi);
-        auto const& out = mf_cc_pert.array(mfi);
+        auto const& out = mf_ext.array(mfi);
         ParallelFor(bx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept {
             Real sum = 0.0;
             for (int m = -rx; m <= rx; ++m) {
@@ -184,10 +166,10 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
 
     // --- Pass 2: Y Direction ---
     fill_tmp();
-    for (MFIter mfi(mf_cc_pert, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(mf_ext, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         auto const& in  = mf_tmp.const_array(mfi);
-        auto const& out = mf_cc_pert.array(mfi);
+        auto const& out = mf_ext.array(mfi);
         ParallelFor(bx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept {
             Real sum = 0.0;
             for (int nn = -ry; nn <= ry; ++nn) {
@@ -199,10 +181,10 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
 
     // --- Pass 3: Z Direction ---
     fill_tmp();
-    for (MFIter mfi(mf_cc_pert, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(mf_ext, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
         const Box& bx = mfi.tilebox();
         auto const& in  = mf_tmp.const_array(mfi);
-        auto const& out = mf_cc_pert.array(mfi);
+        auto const& out = mf_ext.array(mfi);
         ParallelFor(bx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept {
             Real sum = 0.0;
             for (int p = -rz; p <= rz; ++p) {
@@ -212,7 +194,38 @@ ERF::apply_gaussian_smoothing_to_perturbations (const int lev, MultiFab& mf_cc_p
         });
     }
 
-    NormalizeMultiFabRMS_PerComponent(mf_cc_pert);
+    // Keep the part inside the domain
+    mf_cc_pert.ParallelCopy(mf_ext, 0, 0, ncomp);
+
+    // Normalize to unit variance with a constant known from the weights alone, and not with
+    // the RMS of this realization.  Smoothing independent noise of variance s^2 leaves the
+    // variance s^2 * sum(wx^2) * sum(wy^2) * sum(wz^2); s^2 = 1/3 for the uniform noise on
+    // [-1,1] of create_random_perturbations.  Because the noise is extended past the
+    // non-periodic domain faces, this holds in every cell of the domain.
+    auto sum_sq_weights = [&gm] (const Vector<Real>& w, int dir) {
+        const int nw    = static_cast<int>(w.size());
+        const int ncell = gm.Domain().length(dir);
+        Real sumsq = zero;
+        if (gm.isPeriodic(dir) && nw > ncell) {
+            // The stencil is wider than the periodic domain, so it wraps around and several
+            // weights multiply the same cell: add those weights before squaring.
+            Vector<Real> w_wrapped(ncell, zero);
+            for (int m = 0; m < nw; ++m) {
+                w_wrapped[m % ncell] += w[m];
+            }
+            for (const auto& v : w_wrapped) { sumsq += v * v; }
+        } else {
+            for (const auto& v : w) { sumsq += v * v; }
+        }
+        return sumsq;
+    };
+
+    const Real noise_variance    = third;
+    const Real smoothed_variance = noise_variance * sum_sq_weights(wx_h, 0)
+                                                  * sum_sq_weights(wy_h, 1)
+                                                  * sum_sq_weights(wz_h, 2);
+
+    mf_cc_pert.mult(one / std::sqrt(smoothed_variance), 0, ncomp, 0);
 }
 
 /**
@@ -690,25 +703,22 @@ MakeFinalMultiFabs (const MultiFab& mf_cc_fine,
 /**
  * Add normalized perturbations to the interpolated background state.
  *
+ * The perturbation of each variable has unit variance, so pert_std is the standard deviation
+ * of that variable across the ensemble, the same at every cell.
+ *
  * @param mf_cc_fine Background state modified in place
  * @param mf_cc_pert Perturbation field to apply
- * @param ens_pert_amplitude Relative perturbation amplitude
+ * @param pert_std Standard deviation of the perturbation of each component, in its own units
  */
 void
 AddPertToBckgnd (MultiFab& mf_cc_fine,
                  const MultiFab& mf_cc_pert,
-                 const Real& ens_pert_amplitude)
+                 const GpuArray<Real, 8>& pert_std)
 {
     const int ncomp = mf_cc_fine.nComp();
 
-    // Optional safety check (recommended)
     AMREX_ALWAYS_ASSERT(mf_cc_pert.nComp() == ncomp);
-
-    // Create a GPU-accessible array and copy the host vector into it
-    GpuArray<Real, 8> scale_gpu; // Use the maximum possible ncomp, e.g., 8
-    for (int n = 0; n < ncomp; ++n) {
-        scale_gpu[n] = perturb_scale[n];
-    }
+    AMREX_ALWAYS_ASSERT(ncomp <= 8);
 
     for (MFIter mfi(mf_cc_fine, TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
@@ -720,8 +730,7 @@ AddPertToBckgnd (MultiFab& mf_cc_fine,
         amrex::ParallelFor(bx, ncomp,
         [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
         {
-            Real ens_amp = ens_pert_amplitude*scale_gpu[n]*std::abs(bg(i,j,k,n));
-            bg(i,j,k,n) += ens_amp*pert(i,j,k,n);
+            bg(i,j,k,n) += pert_std[n]*pert(i,j,k,n);
         });
     }
 }
@@ -783,8 +792,17 @@ ERF::create_background_state_for_ensemble (int lev,
 
     ApplyNeumannBCs(geom_fine, mf_cc_fine);
      // Add pertubrations stored in the "pert" variables in the function arguments
-    // (multiplied by the corresponding amplitude)
-    AddPertToBckgnd(mf_cc_fine, mf_cc_pert, solverChoice.ens_pert_amplitude);
+    // (multiplied by the standard deviation of each variable, in the component order of
+    // mf_cc_fine: density, theta, x-velocity, y-velocity, z-velocity, qv, qc, qrain)
+    const GpuArray<Real, 8> pert_std = {solverChoice.ens_pert_std_rho,
+                                        solverChoice.ens_pert_std_theta,
+                                        solverChoice.ens_pert_std_u,
+                                        solverChoice.ens_pert_std_v,
+                                        solverChoice.ens_pert_std_w,
+                                        solverChoice.ens_pert_std_qv,
+                                        solverChoice.ens_pert_std_qc,
+                                        solverChoice.ens_pert_std_qrain};
+    AddPertToBckgnd(mf_cc_fine, mf_cc_pert, pert_std);
     ApplyNeumannBCs(geom_fine, mf_cc_fine);
 
     bool use_moisture = (solverChoice.moisture_type != MoistureType::None);

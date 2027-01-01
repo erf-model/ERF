@@ -466,6 +466,7 @@ compute_S_matrix(const int da_iter,
                  const Vector<std::string>& varnames_obs)
 {
     for (int i = 0; i < Nens; ++i) {
+        std::cout << "Doing S matrix ensemble " << i << "\n";
         MultiFab yf_prime_i;
         compute_yf_prime(da_iter, i, last_pf_name, varnames_ens, varnames_obs, mean_H_xf, yf_prime_i);
 

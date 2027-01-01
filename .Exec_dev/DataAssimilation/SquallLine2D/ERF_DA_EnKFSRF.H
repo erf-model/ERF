@@ -271,6 +271,25 @@ void compute_d_vec(const amrex::MultiFab& mf1,
 
 void compute_R_diag_vals(amrex::Vector<amrex::Real>& R_diag);
 
+// Covariance across the ensemble of DA cycle da_iter (plotfile pf_name of every member) between
+// var1 at the observation coordinate (ensemble.obs_coord_xyz_for_covar) and var2 at every cell,
+// together with the covariance expected from the Gaussian smoothing of the initial
+// perturbations. Written as the plotfile DA_Cycle_<da_iter>/plt_covar_<var1>_<var2>_<pf_name>.
+// For a single observation of var1 at that coordinate it also writes the analytical increment
+// of the ensemble mean of var2, cov * d / (s^2 + R), next to the increment computed by the DA
+// (Xf_prime_alpha), as the plotfile DA_Cycle_<da_iter>/plt_mean_update_<var1>_<var2>_<pf_name>.
+// var1 and var2 are plotfile variable names: density, theta, x_velocity, ...
+void ComputeAndWriteCovarianceField(const int da_iter,
+                                    const std::string& pf_name,
+                                    const std::string& var1,
+                                    const std::string& var2,
+                                    const amrex::Vector<std::string>& varnames_ens,
+                                    const amrex::Vector<std::string>& varnames_obs,
+                                    const amrex::MultiFab& d_vec,
+                                    const amrex::Vector<amrex::Real>& R_diag,
+                                    const ObsMask& obs_mask,
+                                    const amrex::MultiFab& Xf_prime_alpha);
+
 void compute_d_prime_vec(amrex::MultiFab& d_prime_vec,
                     const amrex::MultiFab& d_vec,
                     const amrex::Vector<amrex::Real>& R_diag,

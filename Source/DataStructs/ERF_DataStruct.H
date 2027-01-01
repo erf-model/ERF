@@ -1650,8 +1650,18 @@ struct SolverChoice {
 
     bool is_init_for_ensemble = false;
     int n_ensemble = -1;
-    amrex::Real ens_pert_correlated_radius = -1.0;
-    amrex::Real ens_pert_amplitude = -1.0;
+    amrex::Real ens_pert_cor_L = -1.0;
+    amrex::Real ens_pert_cor_Lx = -1.0;
+    amrex::Real ens_pert_cor_Ly = -1.0;
+    amrex::Real ens_pert_cor_Lz = -1.0;
+    amrex::Real ens_pert_std_rho   = 0.0;
+    amrex::Real ens_pert_std_theta = 0.0;
+    amrex::Real ens_pert_std_u     = 0.0;
+    amrex::Real ens_pert_std_v     = 0.0;
+    amrex::Real ens_pert_std_w     = 0.0;
+    amrex::Real ens_pert_std_qv    = 0.0;
+    amrex::Real ens_pert_std_qc    = 0.0;
+    amrex::Real ens_pert_std_qrain = 0.0;
     std::string coarse_bckgnd_data_file;
 };
 
@@ -2020,10 +2030,30 @@ struct SolverChoice {
  * @brief Whether initialization is for an ensemble simulation.
  * @var SolverChoice::n_ensemble
  * @brief Number of ensemble members.
- * @var SolverChoice::ens_pert_correlated_radius
- * @brief Spatial correlation radius for ensemble perturbations.
- * @var SolverChoice::ens_pert_amplitude
- * @brief Amplitude of ensemble initialization perturbations.
+ * @var SolverChoice::ens_pert_cor_L
+ * @brief Correlation length [m] of the ensemble perturbations in every direction that has no value of its own.
+ * @var SolverChoice::ens_pert_cor_Lx
+ * @brief Correlation length [m] of the ensemble perturbations in the x-direction; covariance exp(-d^2/(2 L^2)).
+ * @var SolverChoice::ens_pert_cor_Ly
+ * @brief Correlation length [m] of the ensemble perturbations in the y-direction; covariance exp(-d^2/(2 L^2)).
+ * @var SolverChoice::ens_pert_cor_Lz
+ * @brief Correlation length [m] of the ensemble perturbations in the z-direction; covariance exp(-d^2/(2 L^2)).
+ * @var SolverChoice::ens_pert_std_rho
+ * @brief Standard deviation of the ensemble perturbation of density [kg/m3]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_theta
+ * @brief Standard deviation of the ensemble perturbation of potential temperature [K]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_u
+ * @brief Standard deviation of the ensemble perturbation of x-velocity [m/s]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_v
+ * @brief Standard deviation of the ensemble perturbation of y-velocity [m/s]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_w
+ * @brief Standard deviation of the ensemble perturbation of z-velocity [m/s]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_qv
+ * @brief Standard deviation of the ensemble perturbation of water vapor [kg/kg]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_qc
+ * @brief Standard deviation of the ensemble perturbation of cloud water [kg/kg]; 0 means not perturbed.
+ * @var SolverChoice::ens_pert_std_qrain
+ * @brief Standard deviation of the ensemble perturbation of rain water [kg/kg]; 0 means not perturbed.
  * @var SolverChoice::coarse_bckgnd_data_file
  * @brief Coarse background data file used for ensemble initialization.
  */

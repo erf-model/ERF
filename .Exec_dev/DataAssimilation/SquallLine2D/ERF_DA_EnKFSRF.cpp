@@ -275,7 +275,7 @@ ERF::SpreadSkillConsistencyCheck_Idealized()
     constexpr Real ratio_max = 1.2;
     if (!(ratio >= ratio_min && ratio <= ratio_max)) {
         Abort("The spread/skill ratio of the initial ensemble is outside the range [0.8, 1.2]. "
-              "ensemble.ens_pert_amplitude in the inputs has to be adjusted to bring the "
+              "The ensemble.ens_pert_std_* values in the inputs have to be adjusted to bring the "
               "spread/skill ratio into this range.");
     }
     Print() << "Spread/skill ratio is within [0.8, 1.2]. Continuing." << std::endl;
@@ -396,14 +396,18 @@ ERF::PerformDataAssimilation(int da_iter)
 
     Print() << "compute_Xf_prime_times_vector complete" << std::endl;
 
-    /*std::string pltname3 = WriteSingleLevelPlotfile("plt_Xf_prime_alpha", da_iter);
-    Vector<std::string> varnames3 = {"density", "theta", "x_velocity", "y_velocity", "z_velocity"};
+    // Covariance of theta at the observation point with theta at every cell, and the check of
+    // the increment of the ensemble mean for a single observation (analytical against Xf' alpha)
+    ComputeAndWriteCovarianceField(da_iter, last_pf_name, "theta", "theta", varnames_ens, varnames_obs,
+                                   d_vec, R_diag, obs_mask, Xf_prime_alpha);
+
+    std::string pltname3 = MakeFullPath("plt_Xf_prime_alpha", da_iter);
     WriteSingleLevelPlotfile(pltname3,
                             Xf_prime_alpha,
-                            varnames3,
+                            varnames_ens,
                             geom[0],
                             0.0,   // time
-                            0);    // level*/
+                            0);    // level
 
     // Update the ensemble mean
     MultiFab xf_bar_updated;
