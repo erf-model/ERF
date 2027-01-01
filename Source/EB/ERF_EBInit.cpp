@@ -47,6 +47,22 @@ ERF::initializeEB ()
         const int max_coarsening_level = (build_eb_for_multigrid) ? 100 : 0;
         const bool build_coarse_level_by_coarsening(false);
 
+        // AMReX builds each coarser EB level by coarsening the one above, and stops at the first
+        // level it cannot coarsen (a face cut more than once, e.g. a gap between two buildings
+        // narrower than the coarse cell), which leaves MLMG with the finest level only.
+        // The first erf.eb_required_coarsening_level coarsenings below the finest level are
+        // instead required: where coarsening fails, AMReX builds that level from the implicit
+        // function at the coarse resolution (build_coarse_level_by_coarsening is false), so
+        // MLMG has those levels; eb2.cover_multiple_cuts = 1 lets it cover the cells it would
+        // cut more than once. Only the multigrid hierarchy sees these levels.
+        int eb_required_coarsening_level = 0;
+        ParmParse pp_erf_eb("erf");
+        pp_erf_eb.queryAdd("eb_required_coarsening_level", eb_required_coarsening_level);
+        if (eb_required_coarsening_level < 0) {
+            Abort("erf.eb_required_coarsening_level must be >= 0");
+        }
+        const int required_coarsening_level = max_level + eb_required_coarsening_level;
+
         // Define GeometryShop using the implicit function
         if (geometry == "terrain") {
             // Query building STL parameters upfront
@@ -102,7 +118,7 @@ ERF::initializeEB ()
             // Lambda to build EB geometry from shop
             auto build_eb = [&](auto const& gshop) {
                 if (build_eb_for_multigrid) {
-                    EB2::Build(gshop, geom[max_level], max_level, max_coarsening_level,
+                    EB2::Build(gshop, geom[max_level], required_coarsening_level, max_coarsening_level,
                                 ngrow_for_eb, build_coarse_level_by_coarsening);
                 } else {
                     EB2::Build(gshop, this->Geom(), ngrow_for_eb);
@@ -154,7 +170,7 @@ ERF::initializeEB ()
             EB2::PlaneIF implicit_fun(plane_point, plane_normal, true);
             auto gshop = EB2::makeShop(implicit_fun);
             if (build_eb_for_multigrid) {
-                EB2::Build(gshop, geom[max_level], max_level, max_coarsening_level,
+                EB2::Build(gshop, geom[max_level], required_coarsening_level, max_coarsening_level,
                             ngrow_for_eb, build_coarse_level_by_coarsening);
             } else {
                 EB2::Build(gshop, this->Geom(), ngrow_for_eb);
@@ -170,7 +186,7 @@ ERF::initializeEB ()
             EB2::BoxIF implicit_fun(box_lo, box_hi, false);
             auto gshop = EB2::makeShop(implicit_fun);
             if (build_eb_for_multigrid) {
-                EB2::Build(gshop, geom[max_level], max_level, max_coarsening_level,
+                EB2::Build(gshop, geom[max_level], required_coarsening_level, max_coarsening_level,
                             ngrow_for_eb, build_coarse_level_by_coarsening);
             } else {
                 EB2::Build(gshop, this->Geom(), ngrow_for_eb);
@@ -187,7 +203,7 @@ ERF::initializeEB ()
             EB2::SphereIF implicit_fun(myhalf, sphere_center, false);
             auto gshop = EB2::makeShop(implicit_fun);
             if (build_eb_for_multigrid) {
-                EB2::Build(gshop, geom[max_level], max_level, max_coarsening_level,
+                EB2::Build(gshop, geom[max_level], required_coarsening_level, max_coarsening_level,
                             ngrow_for_eb, build_coarse_level_by_coarsening);
             } else {
                 EB2::Build(gshop, this->Geom(), ngrow_for_eb);
