@@ -72,6 +72,7 @@ void ERF::advance_lsm (int lev,
             lsm.set_LSM_precip_input(lev, precip[lev].get());
         }
 
+        lsm.set_LSM_latitude_input(lev, lat_m[lev].get());
         lsm.set_LSM_terrain_inputs(lev, tsk_lev, lmask_lev);
         if (solverChoice.lsm_type == LandSurfaceType::NOAHMP) {
             // Typed surface-precip accumulation sources from the active microphysics

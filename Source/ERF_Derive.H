@@ -244,6 +244,20 @@ void erf_dervortstretching (
   const amrex::FArrayBox* mfx_fab = nullptr,
   const amrex::FArrayBox* mfy_fab = nullptr);
 
+void erf_derlatconv (
+  const amrex::Box& bx,
+  amrex::FArrayBox& derfab,
+  int dcomp,
+  int ncomp,
+  const amrex::FArrayBox& datfab,
+  const amrex::FArrayBox& zfab,
+  const amrex::Geometry& geomdata,
+  amrex::Real time,
+  const int* bcrec,
+  const int level,
+  const amrex::FArrayBox* mfx_fab = nullptr,
+  const amrex::FArrayBox* mfy_fab = nullptr);
+
 void erf_derprecipitable (
   const amrex::Box& bx,
   amrex::FArrayBox& derfab,

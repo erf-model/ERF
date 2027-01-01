@@ -60,6 +60,7 @@ Inputs that can be used with immersed forcing for buildings are as follows:
 
         erf.buildings_type             = STRING #ImmersedForcing or None
         erf.buildings_file_name        = STRING
+        erf.building_if_lev_active     = INT(S)
         erf.if_Cd_scalar               = FLOAT
         erf.if_Cd_momentum             = FLOAT
         erf.if_z0                      = FLOAT
@@ -72,6 +73,52 @@ Inputs that can be used with immersed forcing for buildings are as follows:
         erf.if_implicit_drag           = BOOL
         erf.if_implicit_projection     = BOOL
         erf.immersed_forcing_substep   = BOOL
+
+With ``erf.terrain_type = StaticFittedMesh``, height-based immersed buildings
+(``eb2.geometry = terrain``, including a building text map or WRFInput
+``building_heights``) wait until each level's physical ``z_phys`` mesh has been completed.
+Their heights are interpreted above the local terrain surface and inverted through that actual
+mapped column. This applies to idealized, Metgrid and WRFInput initialization, so
+``erf.terrain_z_levels`` is not required merely to construct the building volume fraction.
+Each level builds its representation from its own ``z_phys``. Explicit ``eb2.geometry = box``
+buildings retain their supplied computational coordinates.
+
+For a non-periodic ``WRFInput`` case, the building heights can instead be supplied by
+a two-dimensional mass-grid variable named ``building_heights`` in a wrfinput file.  Its
+values are building height above the local ground in meters.  ERF adds that height to the
+level's completed ``z_phys`` surface and inverts the resulting roof through the same
+``z_phys`` column.
+
+Levels eligible for building forcing
+(:math:`\sqrt{\Delta x\Delta y}\leq 50` m) request the variable even when forcing has
+been disabled on that level with ``erf.building_if_lev_active``.  This permits an inactive
+coarse WRFInput level to supply building data to an active, fileless finer level.  A level first uses its
+own ``building_heights`` when present; if its wrfinput file omits the variable, or if the
+level has no wrfinput file, it uses the closest coarser level that supplied it and
+prolongates the heights piecewise constantly.  Thus a four-level run may use
+``wrfinput_d01`` through ``wrfinput_d04``, or use ``wrfinput_d01`` through
+``wrfinput_d03`` and create level 4 by static or adaptive refinement.  Each level still
+maps the inherited physical heights through its own ``z_phys``.
+
+``erf.building_if_lev_active`` accepts one 0/1 value per configured AMR level.  One value
+is applied to every level, and the default is 1 on every level.  A zero disables building
+blanking, momentum and scalar forcing, building landmask changes, and the immersed-boundary
+surface energy balance on that level.  It does not disable reading ``building_heights``.
+For example, in a four-level run
+
+::
+
+        erf.building_if_lev_active = 0 0 0 1
+
+enables immersed buildings only on level 3.  An enabled level must also satisfy the 50 m
+resolution cutoff.  This option affects immersed buildings only; it does not disable
+``erf.terrain_type = ImmersedForcing``.
+
+An explicit ``erf.buildings_file_name`` takes precedence over every wrfinput
+``building_heights`` variable and remains available for a fine level whose wrfinput file
+does not contain buildings.  The text-file heights are likewise interpreted as meters
+above the local ground on this WRFInput path.  Idealized cases retain their existing
+text-file/custom building initialization, including periodic and inflow/outflow cases.
 
 .. _sec:IFBuildingsImplicitProjection:
 
@@ -124,9 +171,8 @@ Caution is needed when using immersed forcing at coarser grid spacings.
 If immersed forcing is causing your simulations to become unstable, the first recommendation is to reduce the drag coefficients.
 
 Immersed forcing for buildings can be used in conjunction with the ``StaticFittedMesh`` terrain option.
-However, currently, the user must specify the z-coordinates using ``erf.terrain_z_levels``.
-In the future, this requirement will be removed.
-Note that the volume fraction is calculated prior to the grid transformation; therefore, building heights when located in steep terrain should be considered approximate.
+The building roof is mapped through each level's completed ``z_phys`` mesh, so the volume
+fraction follows the actual grid transformation and does not require ``erf.terrain_z_levels``.
 
 An example of immersed forcing for a building located on top of a Witch of Agnesi hill is available in ``Exec/RegTests/ImmersedForcingTest``.
 Additional examples are in ``Exec/RegTests/ImmersedForcingTest/wall_model`` demonstrating the wall model and different idealized thermal boundary conditions.
@@ -156,12 +202,13 @@ On restart, ``landmask = 2`` values saved by older checkpoints are converted
 back to land on levels where the building cutoff disables immersed forcing.
 This keeps MOST and the land-surface model active on those coarse levels.
 
-For ``erf.buildings_type = ImmersedForcing`` with
-``erf.terrain_type = StaticFittedMesh``, ``erf.buildings_fc_factories``
-selects the native face-centered EB factories when set to ``true``. The default
-``false`` uses the cell-centered building mask averaged to velocity faces for
-momentum forcing. Native face-centered factories represent the face geometry
-directly, but complex building geometry may cause the EB geometry construction
-or solver convergence to fail. If that occurs, use the default cell-centered
-option as a troubleshooting step. This input does not affect other terrain or
-building combinations.
+For ``erf.buildings_type = ImmersedForcing`` with either
+``erf.terrain_type = StaticFittedMesh`` or ``erf.terrain_type = None``,
+``erf.buildings_fc_factories`` selects the native face-centered EB factories when
+set to ``true``. ``false`` uses the cell-centered building mask averaged to velocity
+faces for momentum forcing. The conditional defaults preserve existing behavior:
+``false`` for ``StaticFittedMesh`` (including WRFInput) and ``true`` for ``None``
+(building-only idealized cases). Native face-centered factories represent the face
+geometry directly, but complex building geometry may cause EB construction or solver
+convergence to fail; an idealized case can now select ``false`` in that situation.
+This input does not affect other terrain or building combinations.

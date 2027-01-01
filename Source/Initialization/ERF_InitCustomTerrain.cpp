@@ -73,6 +73,9 @@ init_my_custom_terrain ( const Geometry& geom,
 
             // Classic WoA hill (hm == 0): z = 8a^3 / (x^2 + 4a^2), peak height and half-width 2a
             Real  a        = myhalf;      pp_prob.queryAdd("a"    , a);
+            if (hm == 0) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(a > zero, "prob.a must be > 0 for the WoA custom terrain");
+            }
             Real  num      = Real(8.) * a * a * a;
 
             // This is a 2D hill with variation in only the x-direction
@@ -87,7 +90,7 @@ init_my_custom_terrain ( const Geometry& geom,
 
                     // WoA Hill in x-direction
                     if (hm==0) {
-                        z_arr(i,j,k0) = num / (x*x + 4 * a * a);
+                        z_arr(i,j,k0) = num / (x*x + 4 * a * a) + z_offset;
                     } else {
                         Real x_L = x / L;
                         z_arr(i,j,k0) = hm / (1 + x_L*x_L) + z_offset;
@@ -104,7 +107,7 @@ init_my_custom_terrain ( const Geometry& geom,
 
                     // WoA Hill in y-direction
                     if (hm==0) {
-                        z_arr(i,j,k0) = num / (y*y + Real(4.0) * a * a);
+                        z_arr(i,j,k0) = num / (y*y + Real(4.0) * a * a) + z_offset;
                     } else {
                         Real y_L = y / L;
                         z_arr(i,j,k0) = hm / (one + y_L*y_L) + z_offset;
@@ -124,7 +127,7 @@ init_my_custom_terrain ( const Geometry& geom,
 
                     // WoA Hill in radial direction
                     if (hm==0) {
-                        z_arr(i,j,k0) = num / (r*r + Real(4.0) * a * a);
+                        z_arr(i,j,k0) = num / (r*r + Real(4.0) * a * a) + z_offset;
                     } else {
                         Real r_L = r / L;
                         z_arr(i,j,k0) = hm / (one + r_L*r_L) + z_offset;

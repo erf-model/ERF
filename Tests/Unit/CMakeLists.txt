@@ -88,6 +88,18 @@ function(erf_register_gtest_suite target)
       TEST_SUFFIX "${ERF_GTEST_TEST_SUFFIX}")
   endif()
 
+  # In an MPI build each test starts MPI on its own, and concurrent tests share Open MPI's
+  # session directory under $TMPDIR: one finishing can remove it while another creates its own
+  # there, failing that test in MPI_Init. Run each test with a temporary directory of its own.
+  # GoogleTest runs discovered tests through the target's emulator, cross-compiling or not.
+  if(ERF_ENABLE_MPI AND UNIX)
+    get_target_property(_erf_gtest_emulator ${target} CROSSCOMPILING_EMULATOR)
+    if(NOT _erf_gtest_emulator OR _erf_gtest_emulator MATCHES "-NOTFOUND$")
+      set_property(TARGET ${target} PROPERTY CROSSCOMPILING_EMULATOR
+                   "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/erf_private_tmpdir.sh")
+    endif()
+  endif()
+
   gtest_discover_tests(${target}
     DISCOVERY_MODE POST_BUILD
     WORKING_DIRECTORY ${ERF_GTEST_WORKING_DIRECTORY}
@@ -222,6 +234,10 @@ target_sources(${erf_exe_name}
     # Motivation: the k-eqn RANS closure (AL01) must keep its stability
     # functions finite and its length-scale limits exact for any Rt.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestRANSClosure.cpp
+    # Motivation: the long-tail stable mixing of the k-eqn closure (erf.rans_long_tail_length) must
+    # reproduce the published ECMWF functions (b = 5, d = 1), their mixing-length limits and tails,
+    # and vanish where it is off, in neutral or unstable air, without shear and at the wall.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestLongTailMixing.cpp
     # Motivation: erf.rans_shear_stencil = log_law must return the closed-form vertical shear of a
     # logarithmic profile in S_mn S_mn on uniform and stretched layers, keep the other strain
     # terms, and leave a cell without a positive lower wall distance as it is (erf-model/ERF#5261).
@@ -260,13 +276,17 @@ target_sources(${erf_exe_name}
     # Motivation: a fixed dt above the CFL limit erf.cfl must be lowered to the Courant number
     # min(erf.cfl, 0.8), and a fixed dt within the limit kept (erf-model/ERF#5238).
     ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestFixedDtCFLLimit.cpp
-    # Motivation: with erf.use_variable_beta_s unset, the constant beta_s must be replaced
-    # exactly when it is below the acoustic stability limit min(sigma^2, 1) of the terrain
-    # (erf-model/ERF#5082).
-    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestVariableBetaSSwitch.cpp
+    # Motivation: with erf.use_variable_beta_s unset, the constant beta_s must be raised to the
+    # large-Courant acoustic stability limit of the terrain exactly when it is below it, the
+    # limit being min(sigma^2, 1) for erf.beta_s_lambda = 1 (erf-model/ERF#5082).
+    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestBetaSStabilityLimit.cpp
     # Motivation: on an x-z slice or a single column the cell size in the one-cell direction is
     # arbitrary, so it must not set the anelastic or diffusive time step.
     ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestOneCellDirections.cpp
+    # Motivation: on a refined level, (rho w) takes the coarse level's rate of change only on the
+    # coarse/fine parts of a box's bottom and top faces, never on a face it shares with another
+    # box of the level (grids split in z, an L-shaped level; erf-model/ERF#5653).
+    ${CMAKE_CURRENT_SOURCE_DIR}/TimeIntegration/ERF_GTestCoarseFineZFaces.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Diagnostics/ERF_GTestSurfaceFluxDiagnostics.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Diagnostics/ERF_GTestSeaLevelPressure.cpp
     # Motivation: a Noah-MP 2 m tile with zero weight must not reject the bundle, and a
@@ -364,6 +384,9 @@ target_sources(${erf_exe_name}
     # moist layer reaches the domain top (erf-model/ERF#4484), and give the top
     # cell its closed-form heating there.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRadiationSimple.cpp
+    # Motivation: RRTMGP may skip many steps after a regrid (erf.rad_freq_in_steps), so the
+    # new grids must keep the last heating and fluxes, the top-of-atmosphere row included.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRadiationRegrid.cpp
     # Motivation: with erf.ibseb.two_stream_buildings the sweep writes no heating in a
     # building's solid cells, and the ground balance holds a footprint and takes the
     # absorbed beam (not the diffuse light) off the shaded ground, once per sweep.
@@ -423,6 +446,10 @@ target_sources(${erf_exe_name}
     # beta times the potential rate, beta linear between Noah-MP's wilting point and
     # field capacity for the soil category, so it dries as its water content falls.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSoilMoisture.cpp
+    # Motivation: with erf.radiation.seb_soil_under_canopy the leaves and the soil under them
+    # must give the canopy air the vapor it gives the air above, for any humidity, light and
+    # stomatal model, behind Noah-MP's resistance under the canopy.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestCanopyAir.cpp
     # Motivation: the force-restore hydrology must add rain to the surface layer, keep the
     # column's water budget closed with runoff, drainage and any deficit, and relax the
     # drainage and the deep temperature exactly over the step (NP89, MN96), and carry the
@@ -439,10 +466,16 @@ target_sources(${erf_exe_name}
     # each layer's water moved between liquid and ice without loss (Eqs. 4-7), and the
     # pores the ice leaves the hydrology (Eqs. 16-17a); no temperature may cross T_f.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSoilIce.cpp
+    # Motivation: the water on the leaves must follow Noilhan and Planton (1989) Sec. 5: the
+    # capacity (Eq. 24), the wet fraction (Eq. 32), the reservoir's budget (Eq. 23) with its
+    # drip to the soil, wet leaves and dew at the potential rate (Eqs. 29-31), and a soil
+    # that takes the throughfall and does not lose the vapor the leaves gave.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreCanopyWater.cpp
     # Motivation: the seb_ground_heat_flux output must be the heat the force-restore surface
     # conducts into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's
     # ground heat flux term, and that term alone without the force-restore update.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBGroundHeatFlux.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBSurfaceAlbedo.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
     # at zero; for SLM its gray direct/diffuse shortwave partition must preserve
@@ -486,6 +519,10 @@ target_sources(${erf_exe_name}
     # and soil layer for soil layer; a field with a value that cannot be the quantity must be
     # left out without stopping the run; and the fields must survive a regrid and a checkpoint.
     ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestWRFSurfaceFields.cpp
+    # Motivation: a level initialized from multiple sibling wrfinput files must fill each
+    # nest's fields and reconstruct its nodal terrain independently without overwriting or
+    # indexing outside sibling boxes.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestWRFSiblingNests.cpp
     # Motivation: erf.metgrid_force_sfc_k must drop the same origin levels whether or not the
     # column has origin levels below the surface (erf-model/ERF#4607).
     ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestMetgridForceSfc.cpp
@@ -545,6 +582,12 @@ target_sources(${erf_exe_name}
     # Motivation: enabling SHOC on a coarse level must only suppress microphysics
     # condensation on SHOC levels, leaving finer LES levels free to condense.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestPerLevelShocCondensation.cpp
+    # Motivation: the condensation heating a moist pseudo-incompressible level previews in its
+    # constraint must match the saturation adjustment the microphysics then applies.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestMoistPreview.cpp
+    # Motivation: the kernels launched over a list of active cells or columns must run exactly
+    # once in each of them, and nowhere else.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/ERF_GTestActiveColumns.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp
@@ -614,6 +657,7 @@ if(ERF_ENABLE_PARTICLES)
   target_sources(${erf_exe_name} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestAnelasticThermodynamics.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestCellVolume.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestSDMacInterpolate.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestSDSampledWeight.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/ERF_GTestSpeciesProjection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SDM/TerminalVelocity/ERF_GTestTerminalVelocityScalar.cpp
@@ -756,15 +800,23 @@ add_test(NAME erf_unit_tests_shuffle_repeat
 )
 
 if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
-  foreach(_factory_choice IN ITEMS default native)
-    if(_factory_choice STREQUAL "native")
-      set(_expected_factory "native face-centered")
-      set(_factory_override erf.buildings_fc_factories=true)
-    else()
+  # StaticFittedMesh keeps its cell-centered default and can opt into native face
+  # factories. Building-only idealized cases keep their native default and can opt out.
+  foreach(_factory_case IN ITEMS fitted_default fitted_native none_default none_cell)
+    if(_factory_case STREQUAL "fitted_default")
       set(_expected_factory "cell-centered")
       set(_factory_override)
+    elseif(_factory_case STREQUAL "fitted_native")
+      set(_expected_factory "native face-centered")
+      set(_factory_override erf.buildings_fc_factories=true)
+    elseif(_factory_case STREQUAL "none_default")
+      set(_expected_factory "native face-centered")
+      set(_factory_override erf.terrain_type=None)
+    else()
+      set(_expected_factory "cell-centered")
+      set(_factory_override "erf.terrain_type=None erf.buildings_fc_factories=false")
     endif()
-    add_test(NAME ImmersedBuildingFactories_${_factory_choice}
+    add_test(NAME ImmersedBuildingFactories_${_factory_case}
       COMMAND ${CMAKE_COMMAND}
         -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
         -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedForcing/inputs_building_fc_factories
@@ -772,7 +824,7 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
         -DFACTORY_OVERRIDES=${_factory_override}
         -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingFactories.cmake)
-    set_tests_properties(ImmersedBuildingFactories_${_factory_choice} PROPERTIES
+    set_tests_properties(ImmersedBuildingFactories_${_factory_case} PROPERTIES
       LABELS "integration;immersed-forcing"
       RUN_SERIAL TRUE
       TIMEOUT 120)
@@ -797,6 +849,53 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3")
         -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingCutoff.cmake)
     set_tests_properties(ImmersedBuildingResolutionCutoff PROPERTIES
       LABELS "integration;immersed-forcing"
+      RUN_SERIAL TRUE
+      TIMEOUT 120)
+    add_test(NAME ImmersedBuildingEdgeBuffer
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DCHECK_EXECUTABLE=$<TARGET_FILE:erf_immersed_cutoff_check>
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedForcing/inputs_building_fc_factories
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingEdgeBuffer.cmake)
+    set_tests_properties(ImmersedBuildingEdgeBuffer PROPERTIES
+      LABELS "integration;immersed-forcing"
+      RUN_SERIAL TRUE
+      TIMEOUT 120)
+    add_test(NAME ImmersedBuildingFittedSplitZ
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DCHECK_EXECUTABLE=$<TARGET_FILE:erf_immersed_cutoff_check>
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Exec/RegTests/ImmersedForcingTest/inputs_if_terrain_plusBuilding
+        -DINPUT_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/ImmersedForcingTest
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingFittedSplitZ.cmake)
+    set_tests_properties(ImmersedBuildingFittedSplitZ PROPERTIES
+      LABELS "integration;immersed-forcing"
+      RUN_SERIAL TRUE
+      TIMEOUT 120)
+    add_test(NAME ImmersedBuildingLandmaskRestart
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DCHECK_EXECUTABLE=$<TARGET_FILE:erf_immersed_cutoff_check>
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedForcing/inputs_building_fc_factories
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingLandmaskRestart.cmake)
+    set_tests_properties(ImmersedBuildingLandmaskRestart PROPERTIES
+      LABELS "integration;immersed-forcing;restart"
+      RUN_SERIAL TRUE
+      TIMEOUT 120)
+    add_test(NAME ImmersedBuildingHeightRestart
+      COMMAND ${CMAKE_COMMAND}
+        -DERF_EXECUTABLE=$<TARGET_FILE:erf_exec>
+        -DCHECK_EXECUTABLE=$<TARGET_FILE:erf_immersed_cutoff_check>
+        -DFCOMPARE_EXECUTABLE=${FCOMPARE_EXE}
+        -DINPUT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/ImmersedForcing/inputs_building_fc_factories
+        -DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt
+        -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/RunImmersedBuildingHeightRestart.cmake)
+    set_tests_properties(ImmersedBuildingHeightRestart PROPERTIES
+      LABELS "integration;immersed-forcing;restart"
       RUN_SERIAL TRUE
       TIMEOUT 120)
   endif()

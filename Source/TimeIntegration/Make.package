@@ -13,7 +13,9 @@ CEXE_sources += ERF_SlowRhsPre.cpp
 CEXE_sources += ERF_SlowRhsPost.cpp
 CEXE_sources += ERF_Substep_NS.cpp
 CEXE_sources += ERF_CFFluxHistory.cpp
+CEXE_sources += ERF_CFFineMomentum.cpp
 CEXE_sources += ERF_Substep_T.cpp
+CEXE_sources += ERF_SubstepVerlet.cpp
 CEXE_sources += ERF_Substep_MT.cpp
 
 CEXE_headers += ERF_ImplicitPre.H
@@ -28,6 +30,7 @@ CEXE_headers += ERF_TI_fast_headers.H
 CEXE_headers += ERF_TI_slow_headers.H
 CEXE_headers += ERF_TI_utils.H
 CEXE_headers += ERF_FixedDtCFLLimit.H
-CEXE_headers += ERF_VariableBetaSSwitch.H
+CEXE_headers += ERF_CoarseFineZFaces.H
+CEXE_headers += ERF_BetaSStabilityLimit.H
 
 CEXE_headers += ERF_MRI.H

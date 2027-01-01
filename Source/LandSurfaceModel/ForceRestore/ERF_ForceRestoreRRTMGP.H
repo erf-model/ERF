@@ -96,9 +96,12 @@ public:
     /**
      * @brief After an RRTMGP call that computed fluxes on @p lev: keep its SW_dn and LW_dn
      * at the bottom face @p k_sfc of @p rad_fluxes (4 components: SW up, SW down, LW up,
-     * LW down, on the state's grids).
+     * LW down, on the state's grids). With @p sw_down the shortwave down is component
+     * @p sw_comp of that 2D field instead (the topographic correction's corrected shortwave,
+     * TopographicShading::SurfaceSW, on the ground's grids).
      */
-    void capture (int lev, const amrex::MultiFab& rad_fluxes, int k_sfc);
+    void capture (int lev, const amrex::MultiFab& rad_fluxes, int k_sfc,
+                  const amrex::MultiFab* sw_down = nullptr, int sw_comp = 0);
 
     /**
      * @brief Before the RRTMGP call of the step: fill the ground's forcing

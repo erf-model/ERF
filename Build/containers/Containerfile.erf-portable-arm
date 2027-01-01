@@ -1,0 +1,57 @@
+# erf-portable-arm (linux/arm64): ERF for aarch64 CPU hosts (for example AWS Graviton), with the same layout as erf-portable:
+#   /opt/erf/bin/erf_full   RRTMGP, Noah-MP, parallel HDF5 and NetCDF, FFT
+#   /opt/erf/bin/erf_min    lean (no radiation, land model, HDF5 or NetCDF)
+#   /opt/erf/bin/fcompare   AMReX's plotfile comparison
+# There is no GPU build. Amazon Linux 2023 and Open MPI 4.1.8. Build it on an aarch64 machine (build_erf_container.sh --target
+# erf-portable-arm refuses any other); building through emulation has not been tried. See Docs/sphinx_doc/containers.rst.
+
+# Amazon Linux 2023, pinned by the digest of its multi-architecture index (the build takes the arm64 entry).
+ARG BASE=public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:3e7b0ffe7af430d7af252a12ecb419209afb008e3a3552fab7474ae3e513bbda
+FROM ${BASE} AS build
+ARG JOBS=8
+ARG ERF_COMMIT
+ARG ERF_SRC_SHA256
+RUN dnf -y install gcc gcc-c++ gcc-gfortran make tar gzip bzip2 python3 python3-pip pkgconf-pkg-config zlib-devel libxml2-devel m4 \
+        hwloc-devel libevent-devel libatomic findutils diffutils git && dnf clean all && \
+    mkdir -p /pins && rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' | sort > /pins/installed-rpms.txt
+RUN python3 -m pip install --no-cache-dir "cmake==3.31.10"
+COPY sources.sha256 /containers/
+COPY scripts/ /containers/scripts/
+COPY src/ /src/
+RUN test -n "${ERF_COMMIT}" && cd /src && grep -E '  (openmpi|fftw|hdf5|netcdf)' /containers/sources.sha256 | sha256sum --strict -c - && \
+    echo "${ERF_SRC_SHA256}  erf-src.tar.gz" | sha256sum --strict -c -
+
+# Open MPI 4.1.8 with its Fortran bindings (NetCDF-Fortran, RRTMGP and Noah-MP need them).
+RUN tar -xjf /src/openmpi-4.1.8.tar.bz2 -C /tmp && cd /tmp/openmpi-4.1.8 && \
+    ./configure --prefix=/opt/openmpi --without-verbs && make -j"${JOBS}" && make install && cd / && rm -rf /tmp/openmpi-4.1.8 && \
+    test -e /opt/openmpi/lib/libmpi_mpifh.so
+ENV PATH=/opt/openmpi/bin:$PATH LD_LIBRARY_PATH=/opt/openmpi/lib:/opt/deps/lib
+
+RUN JOBS=${JOBS} /containers/scripts/build_deps.sh
+# The cache files are copied here, after MPI and the dependencies, so changing one rebuilds only ERF.
+COPY cmake/ /containers/cmake/
+RUN mkdir -p /src/erf && tar -xzf /src/erf-src.tar.gz -C /src/erf && \
+    printf 'ERF_COMMIT %s\nERF_SRC_SHA256 %s\n' "${ERF_COMMIT}" "${ERF_SRC_SHA256}" > /pins/commits.txt
+RUN PINS_OUT=/pins/erf_full.build.txt FEATURES=erf_portable_full EXTRA_CACHE=erf_portable_fcompare JOBS=${JOBS} \
+    /containers/scripts/build_erf_portable.sh erf-portable-arm-cpu /opt/erf/bin/erf_full /opt/erf/bin/fcompare
+RUN PINS_OUT=/pins/erf_min.build.txt FEATURES=erf_portable_lean JOBS=${JOBS} \
+    /containers/scripts/build_erf_portable.sh erf-portable-arm-cpu /opt/erf/bin/erf_min && \
+    install -D /src/erf/Exec/RegTests/Couette_Poiseuille/inputs_couette_x /opt/erf/check/inputs && rm -rf /src
+
+FROM ${BASE}
+ARG ERF_COMMIT
+RUN dnf -y install bash zlib libxml2 hwloc-libs libevent libatomic libgfortran git tar gzip && dnf clean all
+COPY --from=build /opt/openmpi /opt/openmpi
+COPY --from=build /opt/deps/lib /opt/deps/lib
+COPY --from=build /opt/erf /opt/erf
+COPY --from=build /pins/ /pins/
+COPY check_image.sh /opt/erf/check/
+LABEL org.opencontainers.image.revision="${ERF_COMMIT}" org.opencontainers.image.title="erf-portable-arm"
+# No ssh or rsh is in the image, and Open MPI's default launcher needs one even for the local daemon of a one-process run. One container
+# is one node, so the isolated launcher is the right one. Running as root is allowed, as in most container runs.
+ENV PATH=/opt/openmpi/bin:/opt/erf/bin:$PATH LD_LIBRARY_PATH=/opt/openmpi/lib:/opt/deps/lib \
+    OMPI_MCA_plm=isolated OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 HDF5_USE_FILE_LOCKING=FALSE
+RUN ! ldd /opt/erf/bin/erf_full /opt/erf/bin/erf_min /opt/erf/bin/fcompare | grep 'not found' && \
+    mpirun -np 2 /bin/true
+ENTRYPOINT []
+WORKDIR /run

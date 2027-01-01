@@ -420,8 +420,9 @@ bool ray_blocked (amrex::Real x0, amrex::Real y0, amrex::Real z0,
 }
 
 /**
- * ray_blocked() for the ground a face sees (the sunlit part of a face's ground view,
- * ground_view_lit()): the same walk (ray_blocked_walk()) from the same start as the
+ * ray_blocked() for ground a face sees that the level's boxes do not cover (the
+ * fallback of ground_view_lit(): elsewhere the faces read the level's ground-shadow
+ * field): the same walk (ray_blocked_walk()) from the same start as the
  * ground's own shadow (IBFaceSet::compute_ground_shadow()), the center of the ground of
  * column ``(ci0, cj0)``, kept within the map's reach (``reach_x``, ``reach_y``) of the
  * face's own column ``(ci_ref, cj_ref)``; the columns are counted without wrapping.
@@ -673,27 +674,36 @@ bool ground_view_beam_up (amrex::Real sz, amrex::Real beam_ground) noexcept
  * ground view fraction). The landings ``land[0 .. n_land)`` are the distinct columns
  * the face's ground rays land in and ``rays[0 .. n_land)`` the number of rays that land
  * in each (IBFaceSet::build_ground_landings(), kept once: the geometry is static). Each
- * column takes the shadow at the center of its ground, cast toward the sun
- * ``(sx, sy, sz)`` by the walk of the ground's own shadow
- * (IBFaceSet::compute_ground_shadow()), within the map's reach of the face's column
- * ``(ci_f, cj_f)`` (ray_blocked_near()): one walk per column, whatever the number of
- * rays that land in it. The ``n_far`` rays that reach the ground beyond that reach, or
- * by leaving the map, land on the open ground of the far field, which is sunlit. With
- * the sun at or below the horizon nothing is sunlit.
+ * column takes the level's one ground-shadow field, ``shade`` (1 shaded, 0 sunlit; the
+ * field the two-stream ground balance reads, IBFaceSet::update_column_shadow(), copied
+ * onto the columns the face's rays land in), so the faces and the ground see the same
+ * shadow. A column the level's boxes do not cover holds -1 there (it has no ground
+ * shadow on this level): the face casts the ray toward the sun ``(sx, sy, sz)`` from the
+ * center of its ground itself, within the map's reach of the face's column ``(ci_f,
+ * cj_f)`` (ray_blocked_near()). The ``n_far`` rays that reach the ground beyond that
+ * reach, or by leaving the map, land on the open ground of the far field, which is
+ * sunlit. With the sun at or below the horizon nothing is sunlit.
  *
  * @param ci_f, cj_f the column of the face's fluid cell
  * @param inv        the weight of one ray (hemisphere_ray_weight())
  */
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real ground_view_lit (int ci_f, int cj_f, int n_far, const unsigned int* land, const int* rays, int n_land,
-                             amrex::Real inv, amrex::Real sx, amrex::Real sy, amrex::Real sz, const RayMap& m)
+                             amrex::Real inv, amrex::Real sx, amrex::Real sy, amrex::Real sz, const RayMap& m,
+                             amrex::Array4<const amrex::Real> const& shade)
 {
     if (sz <= 0.0) { return 0.0; }
     int n_lit = n_far;
     for (int n = 0; n < n_land; ++n) {
         int di = 0, dj = 0;
         unpack_landing(land[n], di, dj);
-        if (!ray_blocked_near(ci_f + di, cj_f + dj, sx, sy, sz, m, ci_f, cj_f)) { n_lit += rays[n]; }
+        int ci = ci_f + di, cj = cj_f + dj;
+        // A column the map does not hold is open, sunlit ground (as ray_blocked_near() has it).
+        if (!m.locate(ci, cj)) { n_lit += rays[n]; continue; }
+        const amrex::Real s = shade.contains(ci, cj, 0) ? shade(ci, cj, 0) : amrex::Real(-1.0);
+        const bool shaded = (s < amrex::Real(0.0)) ? ray_blocked_near(ci_f + di, cj_f + dj, sx, sy, sz, m, ci_f, cj_f)
+                                      : (s > amrex::Real(0.5));
+        if (!shaded) { n_lit += rays[n]; }
     }
     // The count times the weight of a ray, as the view fractions are formed
     // (IBFaceSet::compute_view_fractions()): a ground view that is all sunlit then

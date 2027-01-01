@@ -16,6 +16,7 @@ using namespace amrex;
 
 void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 {
+    BL_PROFILE("Kessler::AdvanceKessler()");
     bool do_cond = m_do_cond;
     const SatMethod sat_method = solverChoice.saturation_method;
     auto tabs    = mic_fab_vars[MicVar_Kess::tabs];
@@ -190,6 +191,7 @@ void Kessler::AdvanceKessler (const SolverChoice &solverChoice)
 
         for (int nsub(0); nsub<n_substep; ++nsub)
         {
+            BL_PROFILE("Kessler::sedimentation_substep");
             // Each substep updates qp in valid cells only, so refresh its z ghosts before the
             // next one; otherwise the two boxes sharing a z face compute different fluxes
             // through it and the column budget does not close. The fill above serves the

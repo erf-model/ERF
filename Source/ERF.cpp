@@ -15,6 +15,9 @@
 #include "ERF_EOS.H"
 #include "ERF_SaturationUtils.H"
 #include "ERF.H"
+#include "ERF_SurfaceLayer.H"
+#include "ERF_SampleData.H"
+#include "ERF_StationSampler.H"
 #include "ERF_ReadCheckpointMF.H"
 #include "AMReX_buildInfo.H"
 #include "AMReX_FileSystem.H"
@@ -27,6 +30,7 @@
 #include "ERF_Utils.H"
 #include "ERF_PlanarBoundary.H"
 #include "ERF_SEBLandAverageDown.H"
+#include "ERF_SEBSurfaceAlbedo.H"
 #include "ERF_SEBLandFill.H"
 #include "ERF_SEBSkinInit.H"
 #include "ERF_SEBSoilInit.H"
@@ -504,6 +508,29 @@ ERF::seb_balance_runs (int lev) const
            seb_balance_runs(lev-1);
 }
 
+// The topographic correction on the force-restore ground (topo_shades_seb_ground()) needs the
+// level's own sweep: a nest on the ground whose boxes do not span the column takes its
+// parent's downwelling, beam included, with no direct factor of its own. Called from
+// init_stuff after two_stream_rad.define_level, so a level made at the start, at a restart
+// or by a regrid is refused when it is made, not at its first radiation step. The conditions
+// are those of seb_balance_runs(lev), on the new boxes @p ba (grids[lev] is not yet set on a
+// regrid). The buildings are asked through the input, as there: the cover is set later.
+void
+ERF::check_topo_ground_nest (int lev, const BoxArray& ba) const
+{
+    if (lev <= 0 || !solverChoice.topo_shades_seb_ground() ||
+        solverChoice.rad_type != RadiationType::TwoStream || ibseb_two_stream_buildings()) {
+        return;
+    }
+    if (two_stream_rad.balance_on_nest(lev, ba, geom[lev].Domain()) && seb_balance_runs(lev-1)) {
+        Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+              "(erf.radiation.seb_*) cannot be used with a nest on the ground whose boxes do "
+              "not span the column: level " + std::to_string(lev) + " is refused when it is "
+              "made. Its balance takes its parent's radiation, which the correction does not "
+              "reach; refine the whole column (amr.refine_whole_domain_dir = 2)");
+    }
+}
+
 // The downwelling radiation at the ground of the parent (beam, diffuse shortwave, longwave;
 // ForceRestoreLand::surface_downwelling()) interpolated onto a nest on the ground, before
 // its balance step. The parent advanced first in this step, so it is the parent's radiation
@@ -597,7 +624,7 @@ ERF::check_rad_level_grids (int lev, const BoxArray& ba)
 // The uncoupled case is warned once per level each time a level stops coupling, so a regrid
 // that turns another level into such a nest is reported too.
 void
-ERF::set_surface_layer_skin (int lev)
+ERF::set_surface_layer_skin (int lev, Real dt_step)
 {
     SurfaceLayer* surface_layer = m_SurfaceLayer[Orientation::zlo()].get();
     if (!surface_layer) { return; }
@@ -635,8 +662,32 @@ ERF::set_surface_layer_skin (int lev)
     // With erf.radiation.seb_soil_type_from_file and seb_vegetation_type_from_file the
     // parameters of the soil and the canopy are those of each column's category.
     const RadChoice& rc = solverChoice.radChoice;
-    surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev)),
-                                     rc.seb_soil_type != 0);
+    // With erf.radiation.seb_moisture_c1_from_soil or seb_soil_under_canopy, the surface
+    // layer also hands back the
+    // soil's share of its flux, which C1 takes and the 2D output shows.
+    // With erf.radiation.seb_canopy_interception: the columns the canopy water step treats
+    // as without leaves (the footprints and the land mask ForceRestoreLand::step is
+    // handed) and the step over which the leaves can give their water.
+    // With erf.radiation.seb_snow_direct_sublimation: the same for the snow step, which
+    // holds no snow in those columns, and the step over which the snow can sublimate.
+    SEBLeafColumns leaf_columns;
+    if (rc.seb_canopy_interception || rc.seb_snow_direct_sublimation) {
+        leaf_columns.footprint = (solverChoice.rad_type == RadiationType::TwoStream)
+                               ? two_stream_rad.building_footprint(lev) : nullptr;
+        leaf_columns.land_mask = (lev < static_cast<int>(lmask_lev.size()) && !lmask_lev[lev].empty())
+                               ? lmask_lev[lev][0].get() : nullptr;
+        leaf_columns.dt = dt_step;
+    }
+    surface_layer->set_skin_moisture(lev, force_restore_land.seb_surface_moisture(lev, seb_type_maps(lev), leaf_columns),
+                                     rc.seb_soil_type != 0,
+                                     force_restore_land.seb_ground_evaporation_share(lev),
+                                     force_restore_land.seb_ball_berry_resistance(lev),
+                                     // With erf.radiation.seb_canopy_interception: the wet
+                                     // leaves' share of the flux, which turns them on.
+                                     force_restore_land.seb_canopy_water_share(lev),
+                                     // With erf.radiation.seb_snow_direct_sublimation: the
+                                     // snow's share of the flux, which turns its own flux on.
+                                     force_restore_land.seb_snow_share(lev));
 }
 
 // Start-up checks of the two-stream balance's coupling with the zlo surface layer, run
@@ -695,20 +746,63 @@ ERF::check_seb_surface_layer ()
                       "the two-stream model");
             }
         }
+        // The balance's own inputs are checked in RadChoice only where it is selected.
+        if (!rc.seb_radiation_selected()) {
+            bool albedo_sun_angle = false;
+            pp.query("radiation.seb_albedo_sun_angle", albedo_sun_angle);
+            if (albedo_sun_angle || pp.contains("radiation.seb_albedo_saturated")) {
+                Abort(std::string("erf.radiation.") +
+                      (albedo_sun_angle ? "seb_albedo_sun_angle = true" : "seb_albedo_saturated") +
+                      " needs the force-restore ground (erf.radiation.seb_prognostic_enable = "
+                      "true with a radiation model that drives it)");
+            }
+        }
     }
     if (!force_restore_land.active()) { return; }
     // RRTMGP drives the balance only on its own: a land-surface, urban or surface model would
-    // own the surface, and the topographic correction hands its fluxes to a land model.
+    // own the surface.
     if (solverChoice.rad_type == RadiationType::RRTMGP) {
         if (solverChoice.lsm_type != LandSurfaceType::None ||
             solverChoice.urban_type != UrbanType::None || m_SurfaceModel) {
             Abort("The force-restore ground (erf.radiation.seb_*) with erf.radiation_model = RRTMGP cannot be used with "
                   "a land-surface, urban or surface model: it owns the surface");
         }
-        if (solverChoice.topographicChoice.active()) {
-            Abort("The force-restore ground (erf.radiation.seb_*) with erf.radiation_model = RRTMGP cannot be used with "
-                  "the topographic radiation correction (erf.topo_shading, erf.slope_rad)");
+    }
+    // The topographic correction on the ground (topo_shades_seb_ground()): the terrain's shadow
+    // and the slope take the ground's direct beam (TopographicShading's direct factor). The
+    // beam is the radiation model's: a ground on the scalar defaults has none to correct.
+    // (erf.if_building_shading is refused with this ground in SolverChoice::init_params.)
+    if (solverChoice.topo_shades_seb_ground()) {
+        if (solverChoice.rad_type == RadiationType::TwoStream && !rc.sw_enabled) {
+            Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+                  "(erf.radiation.seb_*) needs erf.radiation.sw_enabled = true: with the "
+                  "shortwave off there is no direct beam to correct");
         }
+        if (!rc.seb_use_radiation_fluxes) {
+            Abort("erf.topo_shading or erf.slope_rad with the force-restore ground "
+                  "(erf.radiation.seb_*) needs erf.radiation.seb_use_radiation_fluxes = true: "
+                  "they correct the direct beam of the radiation model, and the ground takes "
+                  "the scalar defaults otherwise");
+        }
+        // The direct albedo is formed with the sun's height over level ground. The terrain's
+        // shadow alone leaves the beam or removes it, so that sun is the right one; on a slope
+        // the beam meets the ground at another angle.
+        if (rc.seb_albedo_sun_angle && solverChoice.topographicChoice.slope_rad) {
+            Abort("erf.radiation.seb_albedo_sun_angle = true cannot be used with erf.slope_rad = "
+                  "true: the direct albedo is formed with the sun's height over level ground, not "
+                  "with the angle at which the beam meets the slope. erf.topo_shading can be used");
+        }
+    }
+    // With a land-surface model the correction goes to its forcing (rad_feeds_lsm()); a
+    // force-restore ground beside it on the two-stream sweep's shortwave is not corrected.
+    if ((solverChoice.topographicChoice.topo_shading ||
+         solverChoice.topographicChoice.slope_rad) &&
+        solverChoice.lsm_type != LandSurfaceType::None &&
+        solverChoice.rad_type == RadiationType::TwoStream && rc.seb_use_radiation_fluxes) {
+        Print() << "NOTE: erf.topo_shading / erf.slope_rad with a land-surface model: the land "
+                   "model's forcing takes the terrain's shadow and the slope; the force-restore "
+                   "ground (erf.radiation.seb_*) takes the two-stream sweep's shortwave without "
+                   "them.\n";
     }
     // Checked here and not in init_seb_skin_from_file, so that a restart is checked too, and
     // because the surface model does not exist yet when the level is made. At a fresh start
@@ -1060,6 +1154,13 @@ ERF::seb_surface_maps (int lev) const
                      "erf.radiation.seb_snow_enable = true",
                      "ALBBCK, the snow-free albedo the snow albedo is blended onto");
             }
+            // The fit is one of snow-free ground: applied to a snow albedo it would reflect
+            // nearly the whole beam of a low sun.
+            if (rc.seb_albedo_sun_angle) {
+                stop("erf.radiation.seb_albedo_from_file = true with "
+                     "erf.radiation.seb_albedo_sun_angle = true",
+                     "ALBBCK, the snow-free albedo the sun's height acts on");
+            }
             maps.albedo = wrf_surface_fields.get(lev, WRFSurfaceFields::Field::ALBEDO);
         }
         if (!maps.albedo) {
@@ -1141,6 +1242,17 @@ ERF::init_seb_surface_maps (int lev)
         const bool bck = maps.albedo == wrf_surface_fields.get(lev, WRFSurfaceFields::Field::ALBBCK);
         report(*maps.albedo, "erf.radiation.seb_albedo_from_file", bck ? "ALBBCK" : "ALBEDO",
                "erf.radiation.surface_albedo_sw", rc.surface_albedo_sw);
+        if (rc.seb_albedo_sun_angle) {
+            const iMultiFab* mask = lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get();
+            Long n_capped = seb_count_capped_columns(*maps.albedo, mask);
+            ParallelDescriptor::ReduceLongSum(n_capped);
+            if (n_capped > 0) {
+                Print() << "WARNING: erf.radiation.seb_albedo_sun_angle = true: on level " << lev
+                        << ", " << n_capped << " land column(s) of the file's albedo are above "
+                        << "1/2.14 = 0.467. Their direct albedo is held at 1 at a low sun, where "
+                        << "the ground then absorbs none of the beam.\n";
+            }
+        }
         // ALBBCK is snow-free and ALBEDO includes the snow of the file's time: say so
         // when this level and the one below hold different kinds. The level below has
         // passed seb_surface_maps, so it holds one of the two.
@@ -1300,13 +1412,42 @@ ERF::init_seb_type_maps (int lev)
                      "SOILTYPE_0 holds none"
                    : ". The land mask and ISLTYP of the file disagree there"));
         }
+        // With C1 from the soil, the surface layer of a column holds up to the porosity of
+        // its own category (SEBMoistureC1::w_sat). The balance clamps q_s to
+        // seb_prognostic_q_max after its update, so a cap below the porosity of a category
+        // with C1 that holds land columns would remove rain the runoff never records.
+        if (rc.seb_moisture_c1_from_soil &&
+            rc.seb_precipitation_source == SEBPrecipitationSource::Microphysics) {
+            Real w_sat_max = 0.0;
+            int cat_max = 0;
+            for (int c = 1; c < static_cast<int>(counts.soil.size()); ++c) {
+                if (counts.soil[c] > 0 && tables.soil[c].usable && tables.soil[c].c1_sat > 0.0 &&
+                    tables.soil[c].smc_max > w_sat_max) {
+                    w_sat_max = tables.soil[c].smc_max;
+                    cat_max = c;
+                }
+            }
+            if (rc.seb_prognostic_q_max < w_sat_max) {
+                Abort("erf.radiation.seb_prognostic_q_max (" +
+                      std::to_string(rc.seb_prognostic_q_max) + ") must be at or above " +
+                      std::to_string(w_sat_max) + ", the porosity of soil category " +
+                      std::to_string(cat_max) + ", which holds land columns at level " +
+                      std::to_string(lev) + ", with seb_moisture_c1_from_soil, "
+                      "seb_soil_type_from_file and seb_precipitation_source = microphysics: "
+                      "a lower cap would remove rain without counting it as runoff");
+            }
+        }
         Print() << "ERF::init_seb_type_maps: level " << lev
                 << ": erf.radiation.seb_soil_type_from_file = true: the land columns take the "
                 << "soil category of " << from << " (category: columns "
                 << list(counts.soil, [] (int) { return true; }) << ") in place of "
                 << "erf.radiation.seb_soil_type = " << rc.seb_soil_type
-                << " for their surface moisture; the water columns, the hydrology, the heat "
-                << "capacity and the roughness keep seb_soil_type.\n";
+                << " for their surface moisture"
+                << (rc.seb_heat_capacity_from_soil_water ? ", their heat capacity" : "")
+                << (rc.seb_moisture_c1_from_soil ? ", their C1" : "")
+                << "; the water columns, the hydrology"
+                << (rc.seb_heat_capacity_from_soil_water ? "" : ", the heat capacity")
+                << " and the roughness keep seb_soil_type.\n";
     }
     if (maps.vegetation) {
         if (counts.veg[0] > 0) {
@@ -1327,7 +1468,12 @@ ERF::init_seb_type_maps (int lev)
                 << " for their canopy; " << bare << " of them have no vegetation (13, 15, 16, 17, 20) and "
                 << "are bare ground. erf.radiation.seb_vegetation_fraction = "
                 << rc.seb_vegetation_fraction << " and seb_leaf_area_index = "
-                << rc.seb_leaf_area_index << " stay one value for the vegetated columns; the "
+                << rc.seb_leaf_area_index
+                << (rc.seb_leaf_area_index_follows_date
+                    ? " (at the start date; it follows the model date)" : "")
+                << (rc.seb_soil_under_canopy
+                    ? " and seb_stem_area_index = " + std::to_string(rc.seb_stem_area_index) : "")
+                << " stay one value for the vegetated columns; the "
                 << "roughness keeps seb_vegetation_type unless erf.most.roughness_type_land = "
                 << "vegetation_table.\n";
     }
@@ -1846,131 +1992,11 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
         micro->Diagnostics(nstep + 1, static_cast<Real>(time), z_phys_nd, file_name_digits);
     }
 
+    // Levels 1 and up were synchronized with their finer levels at the end of each of their
+    // steps (timeStep); level 0 is here, once its finer levels have caught up with it
     if (solverChoice.coupling_type == CouplingType::TwoWay)
     {
-        int ncomp = vars_new[0][Vars::cons].nComp();
-        for (int lev = finest_level-1; lev >= 0; lev--)
-        {
-            // This call refluxes the cell-centered variables from the lev/lev+1 interface onto lev:
-            // all "slow" variables, plus (rho theta) on anelastic and compressible levels and rho and
-            // (rho theta) on pseudo-incompressible levels.  Density is not refluxed on anelastic levels
-            // (it is fixed), nor on compressible levels, whose fine coarse/fine faces carry the coarse
-            // level's mass flux (CFFaceFluxes).
-            int reflux_comp;
-            if (solverChoice.compressibility_type[lev] == CompressibilityType::PseudoIncompressible) {
-                reflux_comp = Rho_comp;
-            } else {
-                reflux_comp = RhoTheta_comp;
-            }
-            const int nreflux = ncomp - reflux_comp;
-
-            // The quantity that is conserved is not (rho S), but rather (rho S detJ / m^2), with m
-            // the map scale factor at cell centers.  The reflux correction is to that quantity, so
-            // it goes into a temporary and is added to (rho S) times m^2 / detJ.  Scaling the state
-            // itself and back again is not exact in floating point and changed every cell of the
-            // level by round-off; the correction is zero away from the coarse/fine boundary, so
-            // there the state is left exactly as it is.
-            MultiFab reflux_corr(vars_new[lev][Vars::cons].boxArray(),
-                                 vars_new[lev][Vars::cons].DistributionMap(), nreflux, 0);
-            reflux_corr.setVal(zero);
-            getAdvFluxReg(lev+1)->Reflux(reflux_corr, reflux_comp, 0, nreflux);
-
-            for (MFIter mfi(vars_new[lev][Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-                const Box& bx = mfi.tilebox();
-                const Array4<      Real> cons_arr = vars_new[lev][Vars::cons].array(mfi);
-                const Array4<const Real> corr_arr = reflux_corr.const_array(mfi);
-                const Array4<const Real>  mfx_arr = mapfac[lev][MapFacType::m_x]->const_array(mfi);
-                const Array4<const Real>  mfy_arr = mapfac[lev][MapFacType::m_y]->const_array(mfi);
-                if (SolverChoice::mesh_type == MeshType::ConstantDz) {
-                    ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
-                    {
-                        cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0));
-                    });
-                } else {
-                    const Array4<const Real>   detJ_arr = detJ_cc[lev]->const_array(mfi);
-                    ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
-                    {
-                        cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0))
-                                                       / detJ_arr(i,j,k);
-                    });
-                }
-            } // mfi
-
-            // We need to do this before anything else because refluxing changes the
-            // values of coarse cells underneath fine grids with the assumption they'll
-            // be over-written by averaging down
-            // (rho is not averaged down on an anelastic level, where it is rho0)
-            int src_comp = (solverChoice.compressibility_type[lev] == CompressibilityType::Anelastic) ? 1 : 0;
-            int num_comp = ncomp - src_comp;
-            AverageDownTo(lev,src_comp,num_comp);
-
-            // The surface precipitation accumulators under the fine level's patches that
-            // stand on the ground, which (like the state) the fine level tracks better
-            average_down_precip_accumulators(lev);
-
-            // The two-stream surface energy balance's prognostic state, for the same
-            // reason and at the same moment as the state above: level lev+1 has just
-            // finished its subcycles, and every level evolves its own copy of t_sfc
-            // and q_sfc. Left alone those two estimates of one surface drift apart,
-            // and since that surface temperature IS the longwave boundary condition,
-            // the ground would radiate at two temperatures depending on which level
-            // asked.
-            //
-            // Inside the TwoWay block deliberately: under OneWay ERF does not correct
-            // a coarse level with its fine solution at all, and the surface should not
-            // be the one exception. The levels then keep independent surfaces, which
-            // is what OneWay means.
-            //
-            // The ratio is horizontal only -- these are 2D fields collapsed to a single
-            // z index. Note the force-restore ODE is nonlinear in T_s, so the mean of
-            // the fine temperatures is not the temperature the coarse column would have
-            // reached on its own; defining the coarse value as that mean is the ordinary
-            // AMR compromise. The coarse column's next longwave emission then uses
-            // sigma*mean(T)^4 where mean(sigma*T^4) would be exact: about 0.03, 0.2 and
-            // 0.75 W/m^2 low for fine skins spread by +-1, +-2.5 and +-5 K.
-            // ... but only off a level that actually advanced it (seb_balance_runs): every
-            // level that sweeps, and a nest on the ground, whose balance runs on its
-            // parent's downwelling radiation. A nest aloft, one under
-            // erf.ibseb.two_stream_buildings, or one fed by a land-surface model never
-            // advances it: TwoStreamRadiation::advance returns at its top. Its t_sfc and
-            // q_sfc therefore sit frozen at whatever fill_seb_from_coarse wrote when the
-            // level was built, and averaging that down would overwrite the coarse level's
-            // own evolving surface underneath the nest -- pinning the longwave boundary
-            // condition there at its level-creation value.
-            if (force_restore_land.seb_prognostic_active() &&
-                seb_balance_runs(lev+1))
-            {
-                // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and
-                // running totals (seb_prognostic_fields).
-                const IntVect rr2d(refRatio(lev)[0], refRatio(lev)[1], 1);
-                const Vector<MultiFab*> crse_fields = force_restore_land.seb_prognostic_fields(lev);
-                const Vector<MultiFab*> fine_fields = force_restore_land.seb_prognostic_fields(lev+1);
-                AMREX_ALWAYS_ASSERT(fine_fields.size() == crse_fields.size());
-                // With a water column on either level the mean is over the fine land
-                // columns, and a coarse water column keeps its values: the balance does not
-                // run on water, which holds what it started with (ERF_SEBLandAverageDown.H).
-                // The masks are read here each time (one or two reductions and collectives
-                // per pair of levels and coarse step): the answer does not wait for the
-                // radiation to have run on a level, and it follows a mask that is rewritten
-                // during the run. With no water the call is amrex::average_down, as before.
-                const iMultiFab* crse_lmask = lmask_lev[lev  ].empty() ? nullptr : lmask_lev[lev  ][0].get();
-                const iMultiFab* fine_lmask = lmask_lev[lev+1].empty() ? nullptr : lmask_lev[lev+1][0].get();
-                const bool land_only = crse_lmask && fine_lmask &&
-                                       (seb_land_mask_has_water(crse_lmask) ||
-                                        seb_land_mask_has_water(fine_lmask));
-                if (land_only) {
-                    // All fields in one call: one count of the land columns, one copy.
-                    const Vector<const MultiFab*> fine_const(fine_fields.begin(), fine_fields.end());
-                    seb_average_down_land(fine_const, crse_fields, *fine_lmask, *crse_lmask, rr2d);
-                } else {
-                    for (int n = 0; n < fine_fields.size(); ++n) {
-                        if (crse_fields[n] && fine_fields[n]) {
-                            average_down(*fine_fields[n], *crse_fields[n], 0, fine_fields[n]->nComp(), rr2d);
-                        }
-                    }
-                }
-            }
-        }
+        if (finest_level > 0) { synchronize_with_finer(0); }
 
         if (sbm_state_manager && sbm_moisture) {
             sbm_synchronize_levels(nstep);
@@ -2127,6 +2153,148 @@ ERF::InitData ()
     if (!m_seb_surface_layer_checked) { check_seb_surface_layer(); }
     BL_PROFILE_VAR_STOP(InitData);
 }
+
+/**
+ * Two-way coupling: reflux the fluxes through the coarse/fine faces between levels lev and lev+1
+ * onto level lev, and average level lev+1 down onto it.  This is done once level lev+1 has caught
+ * up with level lev, at the end of each step of level lev: the flux register of the interface is
+ * reset at the start of that step (ERF_TI_slow_rhs_pre.H), so it then holds exactly the fluxes of
+ * that step and of the substeps of level lev+1 inside it.
+ *
+ * @param lev the coarse level (< finest_level)
+ */
+void
+ERF::synchronize_with_finer (int lev)
+{
+    BL_PROFILE("ERF::synchronize_with_finer()");
+    AMREX_ASSERT(lev < finest_level);
+    int ncomp = vars_new[0][Vars::cons].nComp();
+    // This call refluxes the cell-centered variables from the lev/lev+1 interface onto lev:
+    // all "slow" variables, plus (rho theta) on anelastic levels and rho and (rho theta) on
+    // pseudo-incompressible levels and on compressible levels of a flat mesh, where the fine
+    // level advances the momentum on its x- and y- coarse/fine faces itself
+    // (ERF_CFFineMomentum.cpp).  Density is not refluxed on anelastic levels (it is fixed), nor
+    // on compressible levels with terrain, whose fine coarse/fine faces carry the coarse
+    // level's mass flux (CFFaceFluxes).
+    int reflux_comp;
+    if (solverChoice.compressibility_type[lev] == CompressibilityType::PseudoIncompressible ||
+        cf_fine_momentum_active(lev+1)) {
+        reflux_comp = Rho_comp;
+    } else {
+        reflux_comp = RhoTheta_comp;
+    }
+    const int nreflux = ncomp - reflux_comp;
+
+    // The quantity that is conserved is not (rho S), but rather (rho S detJ / m^2), with m
+    // the map scale factor at cell centers.  The reflux correction is to that quantity, so
+    // it goes into a temporary and is added to (rho S) times m^2 / detJ.  Scaling the state
+    // itself and back again is not exact in floating point and changed every cell of the
+    // level by round-off; the correction is zero away from the coarse/fine boundary, so
+    // there the state is left exactly as it is.
+    MultiFab reflux_corr(vars_new[lev][Vars::cons].boxArray(),
+                         vars_new[lev][Vars::cons].DistributionMap(), nreflux, 0);
+    reflux_corr.setVal(zero);
+    getAdvFluxReg(lev+1)->Reflux(reflux_corr, reflux_comp, 0, nreflux);
+
+    // The (rho KE) fluxes are in the register only if both levels evolve it (SolverChoice::refluxes_ke):
+    // on a coarse level whose closure does not carry it, nothing advects or dissipates what the reflux adds.
+
+    for (MFIter mfi(vars_new[lev][Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        const Array4<      Real> cons_arr = vars_new[lev][Vars::cons].array(mfi);
+        const Array4<const Real> corr_arr = reflux_corr.const_array(mfi);
+        const Array4<const Real>  mfx_arr = mapfac[lev][MapFacType::m_x]->const_array(mfi);
+        const Array4<const Real>  mfy_arr = mapfac[lev][MapFacType::m_y]->const_array(mfi);
+        if (SolverChoice::mesh_type == MeshType::ConstantDz) {
+            ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+            {
+                cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0));
+            });
+        } else {
+            const Array4<const Real>   detJ_arr = detJ_cc[lev]->const_array(mfi);
+            ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+            {
+                cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0))
+                                               / detJ_arr(i,j,k);
+            });
+        }
+    } // mfi
+
+    // We need to do this before anything else because refluxing changes the
+    // values of coarse cells underneath fine grids with the assumption they'll
+    // be over-written by averaging down
+    // (rho is not averaged down on an anelastic level, where it is rho0)
+    int src_comp = (solverChoice.compressibility_type[lev] == CompressibilityType::Anelastic) ? 1 : 0;
+    int num_comp = ncomp - src_comp;
+    AverageDownTo(lev,src_comp,num_comp);
+
+    // The surface precipitation accumulators under the fine level's patches that
+    // stand on the ground, which (like the state) the fine level tracks better
+    average_down_precip_accumulators(lev);
+
+    // The two-stream surface energy balance's prognostic state, for the same
+    // reason and at the same moment as the state above: level lev+1 has just
+    // finished its subcycles, and every level evolves its own copy of t_sfc
+    // and q_sfc. Left alone those two estimates of one surface drift apart,
+    // and since that surface temperature IS the longwave boundary condition,
+    // the ground would radiate at two temperatures depending on which level
+    // asked.
+    //
+    // Inside the TwoWay block deliberately: under OneWay ERF does not correct
+    // a coarse level with its fine solution at all, and the surface should not
+    // be the one exception. The levels then keep independent surfaces, which
+    // is what OneWay means.
+    //
+    // The ratio is horizontal only -- these are 2D fields collapsed to a single
+    // z index. Note the force-restore ODE is nonlinear in T_s, so the mean of
+    // the fine temperatures is not the temperature the coarse column would have
+    // reached on its own; defining the coarse value as that mean is the ordinary
+    // AMR compromise. The coarse column's next longwave emission then uses
+    // sigma*mean(T)^4 where mean(sigma*T^4) would be exact: about 0.03, 0.2 and
+    // 0.75 W/m^2 low for fine skins spread by +-1, +-2.5 and +-5 K.
+    // ... but only off a level that actually advanced it (seb_balance_runs): every
+    // level that sweeps, and a nest on the ground, whose balance runs on its
+    // parent's downwelling radiation. A nest aloft, one under
+    // erf.ibseb.two_stream_buildings, or one fed by a land-surface model never
+    // advances it: TwoStreamRadiation::advance returns at its top. Its t_sfc and
+    // q_sfc therefore sit frozen at whatever fill_seb_from_coarse wrote when the
+    // level was built, and averaging that down would overwrite the coarse level's
+    // own evolving surface underneath the nest -- pinning the longwave boundary
+    // condition there at its level-creation value.
+    if (force_restore_land.seb_prognostic_active() &&
+        seb_balance_runs(lev+1))
+    {
+        // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and
+        // running totals (seb_prognostic_fields).
+        const IntVect rr2d(refRatio(lev)[0], refRatio(lev)[1], 1);
+        const Vector<MultiFab*> crse_fields = force_restore_land.seb_prognostic_fields(lev);
+        const Vector<MultiFab*> fine_fields = force_restore_land.seb_prognostic_fields(lev+1);
+        AMREX_ALWAYS_ASSERT(fine_fields.size() == crse_fields.size());
+        // With a water column on either level the mean is over the fine land
+        // columns, and a coarse water column keeps its values: the balance does not
+        // run on water, which holds what it started with (ERF_SEBLandAverageDown.H).
+        // The masks are read here each time (one or two reductions and collectives
+        // per pair of levels and coarse step): the answer does not wait for the
+        // radiation to have run on a level, and it follows a mask that is rewritten
+        // during the run. With no water the call is amrex::average_down, as before.
+        const iMultiFab* crse_lmask = lmask_lev[lev  ].empty() ? nullptr : lmask_lev[lev  ][0].get();
+        const iMultiFab* fine_lmask = lmask_lev[lev+1].empty() ? nullptr : lmask_lev[lev+1][0].get();
+        const bool land_only = crse_lmask && fine_lmask &&
+                               (seb_land_mask_has_water(crse_lmask) ||
+                                seb_land_mask_has_water(fine_lmask));
+        if (land_only) {
+            // All fields in one call: one count of the land columns, one copy.
+            const Vector<const MultiFab*> fine_const(fine_fields.begin(), fine_fields.end());
+            seb_average_down_land(fine_const, crse_fields, *fine_lmask, *crse_lmask, rr2d);
+        } else {
+            for (int n = 0; n < fine_fields.size(); ++n) {
+                if (crse_fields[n] && fine_fields[n]) {
+                    average_down(*fine_fields[n], *crse_fields[n], 0, fine_fields[n]->nComp(), rr2d);
+                }
+            }
+        }
+    }
+}
 // This is called from main.cpp and handles all initialization, whether from start or restart
 void
 ERF::InitData_pre ()
@@ -2176,7 +2344,14 @@ ERF::InitData_pre ()
 
     if (restart_chkfile.empty()) {
         // Start simulation from the beginning
-        InitFromScratch(zero);
+#ifdef ERF_USE_NETCDF
+        if (solverChoice.init_type == InitType::WRFInput && max_level > 0) {
+            MakeNewGridsFromScratch(zero);
+        } else
+#endif
+        {
+            InitFromScratch(zero);
+        }
     } else {
         // For initialization this is done in init_only; it is done here for restart
         init_bcs();
@@ -2291,6 +2466,17 @@ ERF::check_dirichlet_file_faces ()
 }
 
 void
+ERF::read_first_bndry_planes (Real time)
+{
+    // Read the "time.dat" file to know what data is available
+    m_r2d->read_time_file();
+
+    // We haven't populated dt yet, set to 0 to ensure assert doesn't crash
+    double dt_dummy = 0.0;
+    m_r2d->read_input_files(static_cast<double>(time)+start_time,dt_dummy,m_bc_extdir_vals);
+}
+
+void
 ERF::InitData_post ()
 {
     check_dirichlet_file_faces();
@@ -2306,6 +2492,12 @@ ERF::InitData_post ()
 
     if (!restart_chkfile.empty()) {
         restart();
+    }
+    // With erf.radiation.seb_leaf_area_index_follows_date, the leaf area index of each level
+    // at its time: the start date from scratch, the checkpoint's time on a restart (no
+    // checkpoint holds it). A no-op otherwise.
+    for (int lev = 0; lev <= finest_level; ++lev) {
+        force_restore_land.set_model_time(lev, start_time + t_new[lev]);
     }
 
     // The EB strain, stress and diffusion kernels (ComputeStrain_EB, ComputeStress_EB,
@@ -2518,13 +2710,10 @@ ERF::InitData_post ()
     }
 #endif
 
-    if (input_bndry_planes) {
-        // Read the "time.dat" file to know what data is available
-        m_r2d->read_time_file();
-
-        // We haven't populated dt yet, set to 0 to ensure assert doesn't crash
-        double dt_dummy = 0.0;
-        m_r2d->read_input_files(t_new[0]+start_time,dt_dummy,m_bc_extdir_vals);
+    // A run that starts from scratch has read the planes already, before its first gridding
+    //    (MakeNewLevelFromScratch); a restart reads them here
+    if (input_bndry_planes && !m_r2d->files_read()) {
+        read_first_bndry_planes(t_new[0]);
     }
 
     // The custom rhotheta, moisture and subsidence forcing of each level; a level made or
@@ -3274,7 +3463,8 @@ ERF::InitData_post ()
                     double elapsed_time_since_start_low = t_new[lev] + start_time;
 #endif
                     if (static_cast<int>(ori) == Orientation::zlo()) {
-                        set_surface_layer_skin(lev);
+                        // No force-restore update follows these fluxes: Advance forms them again
+                        set_surface_layer_skin(lev, Real(0.0));
                         set_surface_layer_snow_roughness(lev);
                     }
                     m_SurfaceLayer[ori]->update_fluxes(lev, t_new[lev], elapsed_time_since_start_low,
@@ -3401,9 +3591,10 @@ ERF::InitData_post ()
                                             : SurfacePrecipAccumulationSources{});
         }
         // The engine's own start-up once the run's end is known. max_step counts
-        // level-0 steps, and the fire takes one step per step of its own level.
+        // level-0 steps, and the fire takes one step per step of its own level, or of the
+        // one above it with erf.fire.advance_with_finer_level.
         int fire_steps_per_coarse_step = 1;
-        for (int l = 1; l <= fire_lev; ++l) { fire_steps_per_coarse_step *= nsubsteps[l]; }
+        for (int l = 1; l <= m_fire_coupler->step_level(max_level); ++l) { fire_steps_per_coarse_step *= nsubsteps[l]; }
         // stop_time is on the absolute clock (it includes start_time, an epoch time with
         // start_datetime); the engine counts elapsed time, so give it the run's length
         const amrex::Real fire_stop = (stop_time < std::numeric_limits<double>::max())
@@ -3413,7 +3604,7 @@ ERF::InitData_post ()
 
         if (restart_chkfile != "") {
             // the engine's state, then the coupling's lagged fluxes
-            m_fire_coupler->read_checkpoint(restart_chkfile, max_level, istep[fire_lev]);
+            m_fire_coupler->read_checkpoint(restart_chkfile, max_level, istep[m_fire_coupler->step_level(finest_level)]);
         }
     }
 #endif
@@ -3471,6 +3662,17 @@ ERF::InitData_post ()
         amrex::Abort("erf.radiation.seb_precipitation_source and seb_deep_prognostic_enable act "
                      "on the two-stream force-restore state, which erf.land_surface_model = SLM "
                      "or NOAHMP replaces; turn them off with a land-surface model");
+    }
+    // The same for C1 of the surface soil water: the balance whose soil water it sets does not
+    // run. (A leaf area index that follows the date needs seb_vegetation_type, hence
+    // seb_surface_layer_uses_skin, which check_seb_surface_layer refuses with such a model.)
+    if (solverChoice.radChoice.seb_radiation_selected() &&
+        solverChoice.radChoice.seb_moisture_c1_from_soil &&
+        (solverChoice.lsm_type == LandSurfaceType::SLM ||
+         solverChoice.lsm_type == LandSurfaceType::NOAHMP)) {
+        amrex::Abort("erf.radiation.seb_moisture_c1_from_soil acts on the two-stream "
+                     "force-restore balance, which erf.land_surface_model = SLM or NOAHMP "
+                     "replaces; turn it off with a land-surface model");
     }
 
 #ifdef ERF_USE_DUST
@@ -3537,6 +3739,7 @@ ERF::InitData_post ()
             if (solverChoice.lsm_type == LandSurfaceType::SLM) {
                 lsm.get_model_lev<SLM>(lev)->set_dt(dt[lev]); // set SLM dt
             }
+            lsm.set_LSM_latitude_input(lev, lat_m[lev].get());
             lsm.set_LSM_terrain_inputs(lev, tsk_lev, lmask_lev);
             lsm.Update_Lsm_Vars_Lev(lev, vars_new[lev][Vars::cons],
                                      vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel]);
@@ -4473,10 +4676,12 @@ ERF::interp_land_masks_from_coarse (int lev)
                  { return (v[l].empty()) ? nullptr : v[l][0].get(); };
 
     Vector<iMultiFab*> fine = {entry(    lmask_lev,lev),
+                               underlying_lmask_lev[lev].get(),
                                entry(land_type_lev,lev),
                                entry(soil_type_lev,lev)};
 
     Vector<iMultiFab*> crse = {entry(    lmask_lev,lev-1),
+                               underlying_lmask_lev[lev-1].get(),
                                entry(land_type_lev,lev-1),
                                entry(soil_type_lev,lev-1)};
 
@@ -4488,7 +4693,8 @@ ERF::interp_land_masks_from_coarse (int lev)
     {
         if (!fine[n] || !crse[n]) { continue; }
 
-        // The land mask is the first of the three above
+        // The current land mask is the first of the four above.  The second
+        // is its underlying 0/1 version and must never retain building value 2.
         const bool is_lmask = (n == 0);
 
         IntVect ngc = crse[n]->nGrowVect(); ngc[2] = 0;
@@ -4877,6 +5083,7 @@ ERF::initializeFire (const int& /*a_nlevsmax*/ /*!< number of AMR levels */)
         }
     }
     if (!m_fire_params.enable) { return; }
+    check_fire_refinement();
 
     // Contracts between the fire inputs and the solver inputs, checked here
     // where ReadParameters() has filled solverChoice and before any level is
@@ -4942,6 +5149,74 @@ ERF::initializeFire (const int& /*a_nlevsmax*/ /*!< number of AMR levels */)
 #endif
 }
 
+#ifdef ERF_USE_FIRE
+// The inputs of a fire coupled to finer levels against the grid's, before any level is built.
+// Each of these would otherwise stop the run at the first regrid or fire step after ignition,
+// or be ignored without a message.
+void
+ERF::check_fire_refinement ()
+{
+    const FireCouplingParams& p = m_fire_params;
+    auto fail = [] (const std::string& msg) { amrex::Abort("[FIRE] " + msg); };
+
+    if (p.finest_level_coupling && p.anchor_level >= 0) {
+        int ratio = 1;
+        for (int l = p.anchor_level; l < max_level; ++l) {
+            ratio *= ref_ratio[l][0];
+            if (p.grid_ratio % ratio != 0) {
+                fail("erf.fire.finest_level_coupling: erf.fire.grid_ratio = " + std::to_string(p.grid_ratio)
+                     + " must be a multiple of the refinement ratio " + std::to_string(ratio)
+                     + " between the fire grid's level and level " + std::to_string(l+1));
+            }
+        }
+        if (max_level > p.anchor_level && solverChoice.coupling_type == CouplingType::TwoWay &&
+            solverChoice.terrain_type != TerrainType::None) {
+            Print() << "[FIRE] WARNING: erf.fire.finest_level_coupling over terrain with erf.coupling_type = TwoWay"
+                       " (the default): a 1 km / 111 m run over steep terrain failed at the edge of the refined"
+                       " level. Use erf.coupling_type = OneWay.\n";
+        }
+    }
+    if (!p.region.empty()) {
+        bool dust = false;
+        ParmParse("erf.dust").query("enable", dust);
+        if (dust) {
+            fail("erf.fire.region cannot be combined with erf.dust.enable = true: the dust grid takes the fire's"
+                 " fields by index, and the region's fire grid is numbered from its own corner");
+        }
+    }
+
+    if (p.refine_margin.empty()) { return; }
+    // FireCouplingParams::read has checked that the fire grid is on level 0 and max_level = 1
+    if (regrid_int <= 0) {
+        fail("erf.fire.refine_margin needs erf.regrid_int > 0 (got " + std::to_string(regrid_int)
+             + "): level 1 follows the fire at the regrids only");
+    }
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        if (nErrorBuf(0, d) != 0) {
+            fail("erf.fire.refine_margin needs amr.n_error_buf = 0 (got " + std::to_string(nErrorBuf(0, d))
+                 + "): the margins are the buffer around the fire");
+        }
+        const int block = amrex::max(1, blocking_factor[1][d] / ref_ratio[0][d]);
+        if (d < 2 && p.refine_snap % block != 0) {
+            fail("erf.fire.refine_snap must be a multiple of amr.blocking_factor / amr.ref_ratio = "
+                 + std::to_string(block) + ", got " + std::to_string(p.refine_snap));
+        }
+        if (d == 2 && p.refine_top_cells % block != 0 && p.refine_top_cells < geom[0].Domain().length(2)) {
+            fail("erf.fire.refine_top_cells must be a multiple of amr.blocking_factor / amr.ref_ratio in z = "
+                 + std::to_string(block) + ", got " + std::to_string(p.refine_top_cells));
+        }
+    }
+#ifdef ERF_USE_NETCDF
+    const int num_files = num_nest_init_files(1);
+    if (num_files > 0 && (solverChoice.init_type != InitType::WRFInput || num_files > 1 || !regrid_keep_file_maps)) {
+        fail("erf.fire.refine_margin: level 1 has an init file (erf.nc_init_file_1), whose whole region would stay"
+             " refined. This needs erf.init_type = WRFInput, one file on level 1 and"
+             " erf.regrid_keep_file_maps = true");
+    }
+#endif
+}
+#endif
+
 void
 ERF::initializeFlood (const int& /*a_nlevsmax*/ /*!< number of AMR levels */)
 {
@@ -4989,6 +5264,9 @@ ERF::restart ()
     // The nests that start with level 0 are in the checkpoint's grids; any other nest that
     // has started is placed again by the first regrid (see mark_started_nests_tagged).
     mark_started_nests_tagged();
+
+    // The maps of the levels that follow the fire, and their init files count as read
+    restore_file_maps();
 
 #ifdef ERF_USE_NETCDF
     //
@@ -5237,6 +5515,7 @@ ERF::init_only (int lev, double elapsed_time)
     // after initialization is complete (also for delayed nests and restarts).
     if (solverChoice.use_perturbation(lev) && !solverChoice.perturbation_auto &&
         !turbPert.uniform_refresh_enabled(lev)) {
+        turbPert_resolve_height_bounds(lev);
         turbPert_update(lev, zero);
         if (solverChoice.use_wvel_perturbation(lev)) {
             turbPert_amplitude_w(lev);
@@ -5280,6 +5559,7 @@ ERF::ReadParameters ()
     {
         pp.queryAdd("regrid_level_0_on_restart", regrid_level_0_on_restart);
         pp.queryAdd("regrid_int", regrid_int);
+        pp.queryAdd("regrid_keep_file_maps", regrid_keep_file_maps);
         pp.queryAdd("check_file", check_file);
 
         // The regression tests use "amr.restart" and "amr.m_check_int" so we allow
@@ -5340,8 +5620,10 @@ ERF::ReadParameters ()
 
         int nlevs_max = max_level + 1;
         istep.resize(nlevs_max, 0);
+        if_level_creation_time.resize(nlevs_max, 0.0);
         nsubsteps.resize(nlevs_max, 1);
         rad_interp_from_coarse_pending.resize(nlevs_max, 0);
+        rad_fluxes_filled.resize(nlevs_max, 0);
         // This is the default
         for (int lev = 1; lev <= max_level; ++lev) {
             nsubsteps[lev] = MaxRefRatio(lev-1);
@@ -5644,7 +5926,11 @@ ERF::ReadParameters ()
         //       is called alongside setPlotVariables in the ERF constructor.
 
         pp.queryAdd("plot_face_vels",m_plot_face_vels);
+        pp.queryAdd("plot_face_perturbations",m_plot_face_perturbations);
         pp.queryAdd("plot_face_terrain_blanking",m_plot_face_terrain_blanking);
+        if (m_plot_face_perturbations && !m_plot_face_vels) {
+            Abort("erf.plot_face_perturbations requires erf.plot_face_vels = true");
+        }
 
         if ( (m_plot3d_int_1 > 0 && m_plot3d_per_1 > 0) ||
              (m_plot3d_int_2 > 0 && m_plot3d_per_2 > zero) ) {
@@ -5721,6 +6007,12 @@ ERF::ReadParameters ()
 #endif
 
     solverChoice.init_params(max_level,pp_prefix);
+
+    bool land_from_level0 = false;
+    ParmParse("erf").query("noahmp_land_from_level0", land_from_level0);
+    if (land_from_level0 && solverChoice.lsm_type != LandSurfaceType::NOAHMP) {
+        Abort("erf.noahmp_land_from_level0 = true needs erf.land_surface_model = NOAHMP");
+    }
 
     // A wrflowinp file and the custom binary surface files would both give the surface layer its SST
     if (!nc_low_file.empty() && solverChoice.custom_binary_surface_forcing) {
@@ -6137,6 +6429,14 @@ ERF::ReadParameters ()
         Abort("Dont know this LandSurfaceType!") ;
     }
 
+#ifdef ERF_USE_NETCDF
+    if (solverChoice.init_type == InitType::WRFInput) {
+        init_wrf_nest_hierarchy();
+        lsm.Set_WRF_Nest_Hierarchy(&wrf_nest_hierarchy);
+        lsm.Set_Nest_Start_Times(&nc_init_file_start);
+    }
+#endif
+
     urban.ReSize(max_level+1, solverChoice.urban_enabled_lev);
     urban.SetModel<NullUrban>();
 
@@ -6151,7 +6451,109 @@ ERF::ReadParameters ()
     fixed_fast_dt_input = fixed_fast_dt;
 }
 
-// Read in some parameters from inputs file
+/**
+ * erf.advance_atmosphere = false holds the state of the atmosphere: abort on the inputs that
+ * need it to advance, or that would put a source into it. Called once the couplers exist.
+ */
+void
+ERF::CheckAdvanceAtmosphere () const
+{
+    if (solverChoice.advance_atmosphere) { return; }
+
+    if (fixed_dt[0] <= zero) {
+        Abort("erf.advance_atmosphere = false needs erf.fixed_dt: no flow is advanced, so there is"
+              " no CFL limit to set the time step from");
+    }
+    if (max_level > 0) {
+        Abort("erf.advance_atmosphere = false needs amr.max_level = 0: the held state is not"
+              " exchanged between levels");
+    }
+    // Data that ERF::timeStep and ERF::Evolve would still read each step and put into the state
+    if (solverChoice.use_real_bcs) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.use_real_bcs = true: the"
+              " boundary data would change the held state");
+    }
+    if (input_bndry_planes) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.input_bndry_planes = true:"
+              " the boundary planes would change the held state");
+    }
+    if (solverChoice.custom_binary_lateral_forcing || solverChoice.custom_binary_surface_forcing) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.custom_binary.lateral_forcing"
+              " or erf.custom_binary.surface_forcing: the forcing data would change the held state");
+    }
+    // The mesh heights are advanced in the step of the atmosphere
+    if (solverChoice.terrain_type == TerrainType::MovingFittedMesh) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.terrain_type ="
+              " MovingFittedMesh: the mesh is moved in the step of the atmosphere, which does not run");
+    }
+    // Output that is accumulated inside the step that does not run
+    if (solverChoice.compute_mean_vars) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.compute_mean_vars = true:"
+              " the interval means are accumulated in the step of the atmosphere, which does not run");
+    }
+    if (solverChoice.time_avg_vel) {
+        Abort("erf.advance_atmosphere = false cannot be combined with erf.time_avg_vel = true:"
+              " the average is accumulated in the step of the atmosphere, which does not run");
+    }
+    // The bin microphysics follows each step of the atmosphere from start to end
+    if (sbm_state_manager) {
+        Abort("erf.advance_atmosphere = false cannot be combined with the SBM microphysics:"
+              " its transport is advanced in the step of the atmosphere, which does not run");
+    }
+#ifdef ERF_USE_PARTICLES
+    if (m_use_tracer_particles ||
+        Microphysics::modelType(solverChoice.moisture_type) == MoistureModelType::Lagrangian) {
+        Abort("erf.advance_atmosphere = false does not move particles: remove them or set"
+              " erf.advance_atmosphere = true");
+    }
+#endif
+#ifdef ERF_USE_FIRE
+    if (m_fire_coupler) {
+        if (!m_fire_params.is_passive()) {
+            Abort("erf.advance_atmosphere = false needs erf.fire.coupling_type = passive, got \""
+                  + m_fire_params.coupling_type + "\": the held atmosphere cannot take the fire's fluxes");
+        }
+        if (m_fire_params.smoke_enable) {
+            Abort("erf.advance_atmosphere = false cannot be combined with erf.fire.smoke_enable = true:"
+                  " the smoke is carried by the atmosphere's scalar transport, which does not run");
+        }
+        if (m_fire_coupler->engine().wants_surface_precip()) {
+            Abort(std::string("erf.advance_atmosphere = false cannot give the fire engine ")
+                  + m_fire_coupler->engine().name() + " the rain it asks for: the microphysics does"
+                  " not run, so no rain accumulates. Choose a rain source in the engine's inputs"
+                  " that does not come from the atmosphere");
+        }
+    }
+#endif
+#ifdef ERF_USE_FLOOD
+    if (m_flood_coupler) {
+        Abort("erf.advance_atmosphere = false does not advance the flood coupling: set"
+              " erf.flood.enable = false or erf.advance_atmosphere = true");
+    }
+#endif
+#ifdef ERF_USE_MOVING_BODIES
+    if (m_structure_model) {
+        Abort("erf.advance_atmosphere = false does not advance the structure model: remove"
+              " erf.structures.model or set erf.advance_atmosphere = true");
+    }
+#endif
+
+    Print() << "erf.advance_atmosphere = false: the state of the atmosphere is held as initialized or"
+            << " restarted. Each step of erf.fixed_dt = " << fixed_dt[0] << " s advances the time"
+#ifdef ERF_USE_FIRE
+            << (m_fire_coupler ? " and the fire coupling" : "")
+#endif
+            << "; nothing else in the step of the atmosphere runs (dycore, microphysics, radiation,"
+            << " turbulence and surface schemes, forcing and nudging, wind farms), and"
+            << " erf.fixed_dt is not checked against the CFL limit." << std::endl;
+}
+
+/**
+ * Checks of inputs that depend on each other: the time step (erf.cfl, erf.fixed_dt,
+ * erf.fixed_fast_dt, erf.fixed_mri_dt_ratio, erf.diffusive_dt_limit), the real boundary data
+ * (erf.use_wrf_bdy_density, the nudging factors, the relaxation width) and the coarse-fine
+ * widths (cf_width, cf_set_width). Called at the end of ERF::ReadParameters.
+ */
 void
 ERF::ParameterSanityChecks ()
 {

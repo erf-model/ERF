@@ -57,6 +57,11 @@ The default missing value is ``-999``. ERF does not extrapolate sampled-level
 diagnostics. If a target lies outside the column, ERF writes the level set's
 missing value.
 
+On a refined level that stops below the domain top, sampling uses the cells
+available in each grid and writes the missing value for targets above its top.
+Every grid must start at the domain bottom; grids split in the vertical
+direction are not supported for sampled-level output.
+
 Supported vertical coordinates
 ------------------------------
 
@@ -149,6 +154,22 @@ Supported fields
      - Graupel mixing ratio.
      - ``kg kg^-1``
      - Available when the active moisture model has ``qg``.
+   * - ``terrain_IB_mask``
+     - Immersed solid fraction at the nearest cell center.
+     - ``1``
+     - Available when immersed forcing provides a terrain mask; otherwise the level-set missing value is written.
+   * - ``ibseb_nfaces``
+     - Number of IBSEB wall faces touching the nearest fluid cell.
+     - ``1``
+     - Available when IBSEB is enabled; otherwise the level-set missing value is written.
+   * - ``ibseb_tskin``
+     - Mean IBSEB wall skin temperature at the nearest fluid cell.
+     - ``K``
+     - Available when IBSEB is enabled; otherwise the level-set missing value is written.
+   * - ``ibseb_H``
+     - Mean IBSEB wall sensible heat flux at the nearest fluid cell.
+     - ``W m^-2``
+     - Available when IBSEB is enabled; otherwise the level-set missing value is written.
    * - ``u_east``
      - Eastward wind.
      - ``m/s``
@@ -266,6 +287,37 @@ level-set missing value for ``wind_dir`` when the horizontal wind is calm.
 ``wind_dir`` is derived from the interpolated vector; ERF does not vertically
 interpolate wind direction as a scalar angle.
 
+Immersed-boundary fields
+------------------------
+
+``terrain_IB_mask``, ``ibseb_nfaces``, ``ibseb_tskin``, and ``ibseb_H`` use the
+same cell-centered sources as the corresponding 3D plotfile fields. At height
+or pressure targets between cell centers, ERF writes the value from the nearer
+cell center; a target exactly halfway between centers uses the lower model
+index. This preserves each cell's mask, face count, and wall diagnostic instead
+of blending it with a neighboring free cell. Targets outside the sampled column
+use the level set's ``missing_value``. When IBSEB is disabled, its three sampled
+diagnostics are also the missing value, so a run without IBSEB is not read as
+zero faces or zero flux. (3D plotfiles write zero in that case.)
+
+For pressure targets, "nearer" is measured in pressure, not height. Because
+pressure falls off roughly exponentially with height, the cell chosen near a
+midpoint can differ from the one a height target at the same location would
+select.
+
+For example, to sample these fields together with state and wind fields at
+several heights above local ground in the second 2D output stream:
+
+.. code-block:: none
+
+   erf.plot2d_file_2 = plt_agl
+   erf.plot2d_int_2 = 60
+   erf.plot2d_level_sets_2 = agl10
+   erf.plot2d.level_set.agl10.coordinate = height_agl
+   erf.plot2d.level_set.agl10.units = m
+   erf.plot2d.level_set.agl10.values = 5.0 7.5 10.0 12.5
+   erf.plot2d.level_set.agl10.fields = terrain_IB_mask ibseb_nfaces ibseb_tskin ibseb_H theta u_east v_north w wind_speed
+
 .. _sec:Plotfile2DSampledMetadata:
 
 AMReX metadata and NetCDF limitations
@@ -274,7 +326,8 @@ AMReX metadata and NetCDF limitations
 Sampled-level metadata records ``source_field`` and ``vertical_coordinate`` in
 the native AMReX ``2DMetadata.json`` sidecar. NetCDF 2D output uses the same
 sampled-level variable names, but it does not write sampled-level metadata
-attributes.
+attributes. The ``interpolation`` value is ``nearest`` for immersed diagnostics
+and otherwise records the configured level-set interpolation.
 
 The sampled-level record has this form:
 

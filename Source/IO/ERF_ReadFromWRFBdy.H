@@ -8,7 +8,6 @@
 #include <ERF_Utils.H>
 #include <ERF_ProbCommon.H>
 #include <ERF_DataStruct.H>
-#include <ERF_SurfaceLayer.H>
 
 #ifdef ERF_USE_NETCDF
 

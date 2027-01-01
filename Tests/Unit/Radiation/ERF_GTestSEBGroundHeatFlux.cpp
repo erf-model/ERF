@@ -119,18 +119,18 @@ TEST(SEBGroundHeatFlux, KernelIsTheRestoringTermTimesTheHeatCapacity)
 }
 
 // Motivation: the output must be G plus the restoring heat the update used, from the T_s
-// each column had before the update, written into the requested component only; and zero
-// restoring heat before any update ran.
+// each column had before the update, written into the requested component only; and no
+// value (the caller's -999) before any update ran, since the term is not checkpointed.
 TEST(SEBGroundHeatFlux, AfterAStepItIsTheRestoringHeatOfTheOldSurfaceTemperature)
 {
     Ground g(true, Real(3.0));
     set_skin(*g.land.seb_t_sfc(0));
     MultiFab out(g.ba2d, g.dm, 3, 0);
     out.setVal(Real(-7.0));
-    // Before the first update: G alone, whatever T_s holds.
-    ASSERT_TRUE(g.land.fill_ground_heat_flux(0, out, 1));
-    EXPECT_EQ(out.min(1), Real(3.0));
-    EXPECT_EQ(out.max(1), Real(3.0));
+    // Before the first update the restoring term is not known: no value, out untouched.
+    EXPECT_FALSE(g.land.fill_ground_heat_flux(0, out, 1));
+    EXPECT_EQ(out.min(1), Real(-7.0));
+    EXPECT_EQ(out.max(1), Real(-7.0));
 
     g.land.step(0, 1, Real(600.0), false, nullptr, nullptr);
     ASSERT_TRUE(g.land.fill_ground_heat_flux(0, out, 1));
@@ -193,12 +193,59 @@ TEST(SEBGroundHeatFlux, ZeroWhereTheUpdateDoesNotRun)
     EXPECT_EQ(worst_water, Real(0.0));
     EXPECT_LE(worst_land, Real(1.0e3) * tol);
 
+    // With the land mask given, the water columns take the missing value, the land columns
+    // keep theirs.
+    MultiFab masked(g.ba2d, g.dm, 1, 0);
+    ASSERT_TRUE(g.land.fill_ground_heat_flux(0, masked, 0, nullptr, &mask));
+    Real water_min = std::numeric_limits<Real>::max(), water_max = std::numeric_limits<Real>::lowest();
+    Real land_diff = Real(0.0);
+    for (MFIter mfi(masked); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.validbox();
+        Gpu::streamSynchronize();
+        for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+            for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                IntVect iv(i, j, 0);
+                const Real v = masked[mfi](iv, 0);
+                if (i < 2) { water_min = amrex::min(water_min, v); water_max = amrex::max(water_max, v); }
+                else       { land_diff = amrex::max(land_diff, amrex::Math::abs(v - out[mfi](iv, 0))); }
+            }
+        }
+    }
+    ParallelDescriptor::ReduceRealMin(water_min);
+    ParallelDescriptor::ReduceRealMax(water_max);
+    ParallelDescriptor::ReduceRealMax(land_diff);
+    EXPECT_EQ(water_min, Real(-999.0));
+    EXPECT_EQ(water_max, Real(-999.0));
+    EXPECT_EQ(land_diff, Real(0.0));
+
     // A land-surface model takes the surface temperature over: the heat of the earlier
     // update must not stay in the output.
     g.land.step(0, 3, Real(600.0), true, nullptr, nullptr);
     ASSERT_TRUE(g.land.fill_ground_heat_flux(0, out, 0));
     EXPECT_EQ(out.min(0), Real(3.0));
     EXPECT_EQ(out.max(0), Real(3.0));
+}
+
+// Motivation: a level made again (a regrid, a restart) has lost the term of its last update,
+// so the output must report no value until the level's next update, and a value after it.
+TEST(SEBGroundHeatFlux, NoValueAfterTheLevelIsMadeAgainUntilItsNextUpdate)
+{
+    Ground g(true, Real(3.0));
+    set_skin(*g.land.seb_t_sfc(0));
+    g.land.step(0, 1, Real(600.0), false, nullptr, nullptr);
+    MultiFab out(g.ba2d, g.dm, 1, 0);
+    ASSERT_TRUE(g.land.fill_ground_heat_flux(0, out, 0));
+    EXPECT_GT(out.max(0), Real(3.0));
+
+    g.land.define_level(0, g.rad, g.ba2d, g.dm);
+    out.setVal(Real(-7.0));
+    EXPECT_FALSE(g.land.fill_ground_heat_flux(0, out, 0));
+    EXPECT_EQ(out.max(0), Real(-7.0));
+
+    set_skin(*g.land.seb_t_sfc(0));
+    g.land.step(0, 2, Real(600.0), false, nullptr, nullptr);
+    ASSERT_TRUE(g.land.fill_ground_heat_flux(0, out, 0));
+    EXPECT_GT(out.max(0), Real(3.0));
 }
 
 // Motivation: without the force-restore update nothing restores T_s, so the output is the

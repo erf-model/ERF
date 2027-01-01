@@ -11,6 +11,7 @@
 #include "ERF_Diffusion.H"
 #include "ERF_EddyViscosity.H"
 #include "ERF_IndexDefines.H"
+#include "ERF_SurfaceLayer.H"
 
 // Motivation: the fraction-stress ("form 7") immersed wall law applies the wall stress as a source
 // in the wall cell, so the bottom face of that cell (the face on the solid) must carry no resolved

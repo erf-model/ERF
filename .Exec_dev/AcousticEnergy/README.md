@@ -45,7 +45,7 @@ e_a = p'^2 / (2 rho_0 c_0^2) + rho_0 |u'|^2 / 2
 where p' = p - p_0 is measured from the hydrostatic base state,
 c_0^2 = gamma p_0 / rho_0, and u' = u - `erf.acoustic_energy_ref_vel` (default `0 0 0`).
 A row is written every `erf.sum_interval` steps or `erf.sum_period` seconds, with
-the columns `time Ea_pot Ea_kin Ea_tot`.
+the columns `time Ea_pot Ea_kin Ea_tot P_heat p_mean dps_dt` (see the heating test below for P_heat and p_mean; dps_dt is the level-0 mean |dp/dt| in the lowest cells, WRF's noise measure).
 
 ## Scripts
 
@@ -162,3 +162,30 @@ PYTHON=~/.venv/bin/python ./drive_dt_max.sh
 ```
 
 A full sweep runs many 400 s simulations per slope, so expect it to take a while.
+
+## Prescribed heating as an acoustic source (`inputs_heating`, erf-model/ERF#5648)
+
+The same box without terrain, heated by a Gaussian theta tendency
+Q = `prob.heat_amp` f(t) exp(-r^2 / `prob.heat_radius`^2) centered at
+(`prob.heat_xc`, `prob.heat_zc`). f(t) switches on as sin^2 over `prob.heat_ramp_time`
+and, with `prob.heat_period` > 0, oscillates with that period. The same Q reaches
+(rho theta) by one of three paths:
+
+| | |
+|---|---|
+| per substep (default) | the slow (rho theta) RHS, so every acoustic substep applies `dtau rho Q` |
+| after step | `erf.custom_rhotheta_forcing_after_step = true`: `dt rho Q` once after the dycore, at fixed rho, where the microphysics heats |
+| lagged | after step, plus `erf.lagged_mp_heating = true`: the last step's heating goes on the slow RHS and comes back out before this step's update (WRF's `h_diabatic`) |
+
+`exact_heating.py` solves the linear problem exactly, mode by mode, and
+`plot_heating.py` compares runs against it. The acoustic energy log gains two columns
+with the custom forcing, the heating work `P_heat` and the domain-mean `p_mean`, which
+the comparison removes, since net heating in a closed box raises the pressure
+everywhere without being acoustic.
+
+```
+mpirun -n 1 ERF3d...ex inputs_heating prob.heat_period=0 prob.heat_ramp_time=10 stop_time=60 \
+    erf.custom_rhotheta_forcing_after_step=true erf.lagged_mp_heating=true
+python plot_heating.py --set heat_period=0 heat_ramp_time=10 \
+    --run "per substep=run_sub" --run "after step=run_after" --run "lagged=run_lag"
+```

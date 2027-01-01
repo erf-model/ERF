@@ -12,3 +12,4 @@ Use these pages for concrete module sets, build commands, and scheduler examples
    Perlmutter (NERSC) <perlmutter_build_run>
    Kestrel (NLR) <kestrel_build_run>
    Aurora (ALCF) <aurora_build_run>
+   Facility APIs (NERSC, ALCF) <FacilityAPIs>

@@ -11,6 +11,13 @@ struct PerturbationWindSample {
     bool complete = false;
 };
 
+// Average horizontal wind on one computational k plane.
+// Cell-centered planes are used for CPM and z-face planes for CPM_W.
+PerturbationWindSample sample_perturbation_plane (
+    const amrex::Box& region, int k, bool on_w_faces,
+    const amrex::Geometry& geom, const amrex::MultiFab& state,
+    const amrex::MultiFab& xvel, const amrex::MultiFab& yvel);
+
 // Sample horizontal winds at one height AGL and average over the columns in
 // region. Interpolate between cell centers; use the nearest center within the
 // bottom/top half-cell. A height outside the available cells is not covered.

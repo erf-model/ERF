@@ -3,6 +3,7 @@
 
 #include <ERF_TI_fast_headers.H>
 #include <ERF_TerrainMetrics.H>
+#include <ERF_BetaSStabilityLimit.H>
 
 using namespace amrex;
 
@@ -36,6 +37,8 @@ using namespace amrex;
  *                                  or dz on a ConstantDz mesh (SolverChoice::zcc_vertical_metric)
  * @param[in]  use_variable_beta_s If true, beta_s on each w-face is set from the terrain slope and
  *                                 the vertical acoustic Courant number there in place of beta_s
+ * @param[in]  lambda        Target maximum acoustic amplification factor per substep of the
+ *                           variable beta_s (erf.beta_s_lambda)
  * @param[in]  phys_bc_type  Physical boundary condition types
  */
 
@@ -55,6 +58,7 @@ void make_fast_coeffs (int /*level*/,
                        const MultiFab* z_phys_nd,
                        bool use_zcc_kface_metric,
                        bool use_variable_beta_s,
+                       Real lambda,
                        amrex::GpuArray<ERF_BC, AMREX_SPACEDIM*2> &phys_bc_type)
 {
     BL_PROFILE_VAR("make_fast_coeffs()",make_fast_coeffs);
@@ -151,14 +155,13 @@ void make_fast_coeffs (int /*level*/,
                 const Real zval   = two * cs * static_cast<Real>(dtau) / dz_kf;
 
                 // Blend the two regimes
-                const Real lambda  = Real(0.98);
                 const Real a       = one - lambda*lambda;
                 const Real b       = -two * (one + lambda*lambda + sigma2);
                 const Real c       = one - lambda*lambda + two*sigma2;
                 // Smaller root of a*beta^2 + b*beta + c = 0, written so it doesn't cancel
                 // (and stays finite) as a = 1 - lambda^2 -> 0
                 const Real beta_lo = two*c / (-b + std::sqrt(b*b - four*a*c));
-                const Real beta_hi = amrex::min((two*sigma2 + one - lambda)/(one + lambda), Real(1.0));
+                const Real beta_hi = BetaSHighCourantLimit(sigma2, lambda);
                 const Real alpha   = myhalf;   // start of ramp as a fraction of zcrit
                 const Real s       = amrex::Clamp((zval - alpha*zcrit) / ((one - alpha)*zcrit), Real(0.0), Real(1.0));
                 const Real w       = s*s*(three - two*s);

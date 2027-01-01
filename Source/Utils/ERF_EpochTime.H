@@ -127,6 +127,11 @@ getTimestamp (const double epoch_real, const std::string& datetime_format, bool 
     std::time_t epoch_nearest_sec;
     long long   frac_usec = 0;
 
+    // A time that is not finite or outside +-1e15 s (beyond any calendar gmtime gives)
+    // has no timestamp: the empty string fails any reader of the date, without the
+    // undefined conversion to an integer below.
+    if (!std::isfinite(epoch_real) || std::abs(epoch_real) > 1.0e15) { return std::string(); }
+
     if (add_long_frac) {
         //
         // NOTE: when we print the fraction we must derive it and the whole seconds from
@@ -150,6 +155,9 @@ getTimestamp (const double epoch_real, const std::string& datetime_format, bool 
     }
 
     std::tm *time_info = std::gmtime(&epoch_nearest_sec);
+    // gmtime returns nullptr for a year it cannot represent; the empty string then fails
+    // any reader of the date instead of a null dereference.
+    if (time_info == nullptr) { return std::string(); }
 
     char buffer[80];
     std::strftime(buffer, sizeof(buffer), datetime_format.c_str(), time_info);

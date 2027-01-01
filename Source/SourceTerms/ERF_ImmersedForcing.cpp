@@ -711,7 +711,8 @@ void ImmersedForcingBuildings_Xmom (const Box& tbx,
                                     const SolverChoice& solverChoice,
                                     const Real fac,
                                     bool is_slow_step,
-                                    const bool l_drag_in_projection)
+                                    const bool l_drag_in_projection,
+                                    const Real effective_cd)
 {
     // geometric properties
     const auto dx_arr = geom.CellSizeArray();
@@ -722,7 +723,7 @@ void ImmersedForcingBuildings_Xmom (const Box& tbx,
     const Real len_y = len_arr[1];
     const Real dt = fac;
 
-    const Real alpha_m          = solverChoice.if_Cd_momentum;
+    const Real alpha_m          = effective_cd >= zero ? effective_cd : solverChoice.if_Cd_momentum;
     const Real tiny             = std::numeric_limits<amrex::Real>::epsilon();
     const Real U_s              = one; // unit velocity scale
 
@@ -914,7 +915,8 @@ void ImmersedForcingBuildings_Ymom (const Box& tby,
                                     const SolverChoice& solverChoice,
                                     const Real fac,
                                     bool is_slow_step,
-                                    const bool l_drag_in_projection)
+                                    const bool l_drag_in_projection,
+                                    const Real effective_cd)
 {
     // geometric properties
     const auto dx_arr = geom.CellSizeArray();
@@ -925,7 +927,7 @@ void ImmersedForcingBuildings_Ymom (const Box& tby,
     const Real len_y = len_arr[1];
     const Real dt = fac;
 
-    const Real alpha_m          = solverChoice.if_Cd_momentum;
+    const Real alpha_m          = effective_cd >= zero ? effective_cd : solverChoice.if_Cd_momentum;
     const Real tiny             = std::numeric_limits<amrex::Real>::epsilon();
     const Real U_s              = one; // unit velocity scale
 
@@ -1115,7 +1117,8 @@ void ImmersedForcingBuildings_Zmom (const Box& tbz,
                                     const SolverChoice& solverChoice,
                                     const Real fac,
                                     bool is_slow_step,
-                                    const bool l_drag_in_projection)
+                                    const bool l_drag_in_projection,
+                                    const Real effective_cd)
 {
     // geometric properties
     const auto dx_arr = geom.CellSizeArray();
@@ -1127,7 +1130,7 @@ void ImmersedForcingBuildings_Zmom (const Box& tbz,
     const Real len_y = len_arr[1];
     const Real dt = fac;
 
-    const Real alpha_m          = solverChoice.if_Cd_momentum;
+    const Real alpha_m          = effective_cd >= zero ? effective_cd : solverChoice.if_Cd_momentum;
     const Real tiny             = std::numeric_limits<amrex::Real>::epsilon();
     const Real U_s              = one; // unit velocity scale
 

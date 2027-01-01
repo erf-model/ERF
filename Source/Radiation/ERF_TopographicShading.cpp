@@ -37,20 +37,27 @@ IntVect horizontal_ratio (const Geometry& coarse, const Geometry& fine)
 }
 using namespace erf_detail_TopographicShading;
 
-void TopographicShadingChoice::read (const std::string& prefix, const RRTMGPSolarChoice& solar)
+void TopographicShadingChoice::read (const std::string& prefix, Real solar_fixed_mu,
+                                     Real solar_latitude, Real solar_longitude,
+                                     int solar_radiation_interval)
 {
     ParmParse pp(prefix);
     pp.queryAdd("slope_rad", slope_rad);
     pp.queryAdd("topo_shading", topo_shading);
+    pp.queryAdd("if_building_shading", if_building_shading);
     if (!active()) { return; }
     pp.queryAdd("shadlen", shadlen);
+    pp.queryAdd("shading_update_interval", shading_update_interval);
     const bool has_azimuth = pp.query("fixed_solar_azimuth_angle", fixed_azimuth);
-    fixed_mu = solar.fixed_mu;
-    latitude = solar.latitude;
-    longitude = solar.longitude;
-    radiation_interval = solar.radiation_interval;
+    fixed_mu = solar_fixed_mu;
+    latitude = solar_latitude;
+    longitude = solar_longitude;
+    radiation_interval = solar_radiation_interval;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(shadlen) && shadlen > 0,
         "erf.shadlen must be a positive finite horizontal distance in meters");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(shading_update_interval) &&
+        shading_update_interval >= 0,
+        "erf.shading_update_interval must be finite and nonnegative seconds");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(std::isfinite(fixed_mu) && fixed_mu <= 1,
         "erf.fixed_solar_zenith_angle is a cosine and must not exceed 1");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!has_azimuth || fixed_mu > 0,
@@ -75,15 +82,20 @@ void TopographicShading::define_level (int lev, const BoxArray& ba,
     l.geom = geom;
     l.ground.define(ba, dm, NGeom, 0);
     l.raw.define(ba, dm, NRad, 0);
+    l.shadow.define(ba, dm, 2, 0);
     l.diagnostic.define(ba, dm, NDiag, 0);
     l.raw.setVal(missing);
+    l.shadow.setVal(0);
     l.diagnostic.setVal(-999);
     for (int n = 0; n < NRad; ++n) {
         l.aliases.push_back(std::make_unique<MultiFab>(l.raw, make_alias, n, 1));
     }
     // Descendant caches include this level's terrain outside their own grids.
     for (int f = lev+1; f < int(m_levels.size()); ++f) {
-        if (m_levels[f]) { m_levels[f]->geometry_ready = false; }
+        if (m_levels[f]) {
+            m_levels[f]->geometry_ready = false;
+            m_levels[f]->shadows_ready = false;
+        }
     }
 }
 
@@ -99,12 +111,16 @@ bool TopographicShading::forcing_ready (int lev) const
 
 void TopographicShading::initialize_geometry (int lev, const TopographicShadingChoice& choice,
     const MultiFab& z_nd, const MultiFab& map_x, const MultiFab& map_y,
-    const MultiFab* lat, const MultiFab* lon)
+    const MultiFab* lat, const MultiFab* lon, const MultiFab* building_height)
 {
     auto& l = *m_levels.at(lev);
+    // A geometry rebuild changes the ray occluders.  Never reuse masks from
+    // the preceding geometry, including after a parent-level regrid.
+    l.shadows_ready = false;
     const Box dom = makeSlab(l.geom.Domain(), 2, 0);
     const auto dx = l.geom.CellSizeArray();
     l.ground.setVal(missing);
+    l.ground.setVal(0, BuildingHeight, 1);
     if (lev > 0) {
         AMREX_ALWAYS_ASSERT(geometry_ready(lev-1));
         prolong(l.ground, m_levels[lev-1]->ground,
@@ -122,6 +138,9 @@ void TopographicShading::initialize_geometry (int lev, const TopographicShadingC
         MultiFab c(l.ground, make_alias, CosAlpha, 1);
         MultiFab s(l.ground, make_alias, SinAlpha, 1);
         fill_grid_rotation(c, s, *lat, *lon, l.geom);
+    }
+    if (building_height) {
+        l.ground.ParallelCopy(*building_height, 0, BuildingHeight, 1);
     }
     const int kbot = l.geom.Domain().smallEnd(2);
     for (MFIter mfi(l.ground); mfi.isValid(); ++mfi) {
@@ -158,7 +177,8 @@ void TopographicShading::initialize_geometry (int lev, const TopographicShadingC
         }
         if (!patch.ok()) { continue; }
         for (int d = 0; d < 2; ++d) {
-            const Real cells = choice.topo_shading ? choice.shadlen*max_map[d]/dx[d] : 0;
+            const Real cells = (choice.topo_shading || choice.if_building_shading)
+                ? choice.shadlen*max_map[d]/dx[d] : 0;
             const int ng = int(std::min(Real(dom.length(d)), std::ceil(cells))) + 2;
             patch.grow(d, ng);
             // Wrapped coordinates must be addressable in this one patch.
@@ -171,14 +191,14 @@ void TopographicShading::initialize_geometry (int lev, const TopographicShadingC
         boxes.push_back(patch & dom);
         owners.push_back(rank);
     }
-    l.patch.define(BoxArray(std::move(boxes)), DistributionMapping(std::move(owners)), 1, 0);
+    l.patch.define(BoxArray(std::move(boxes)), DistributionMapping(std::move(owners)), 2, 0);
     l.patch.setVal(missing);
     for (int c = 0; c < lev; ++c) {
         AMREX_ALWAYS_ASSERT(geometry_ready(c));
-        prolong(l.patch, m_levels[c]->ground, horizontal_ratio(m_levels[c]->geom, l.geom), 1);
+        prolong(l.patch, m_levels[c]->ground, horizontal_ratio(m_levels[c]->geom, l.geom), 2);
     }
-    l.patch.ParallelCopy(l.ground, Height, 0, 1);
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(l.patch.min(0) > missing,
+    l.patch.ParallelCopy(l.ground, Height, Height, 2);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(l.patch.min(Height) > missing,
         "Topographic search patch contains terrain not supplied by any AMR level");
     l.geometry_ready = true;
 }
@@ -191,6 +211,46 @@ Vector<MultiFab*> TopographicShading::raw_fields (int lev)
 }
 
 MultiFab* TopographicShading::raw (int lev) { return &m_levels.at(lev)->raw; }
+
+void TopographicShading::set_raw_from_two_stream (int lev, const MultiFab& shortwave,
+                                                   const MultiFab& direct_shortwave,
+                                                   const MultiFab& longwave,
+                                                   const MultiFab& cos_zenith,
+                                                   Real visible_fraction)
+{
+    auto& l = *m_levels.at(lev);
+    AMREX_ALWAYS_ASSERT(l.raw.boxArray() == shortwave.boxArray() &&
+                        l.raw.DistributionMap() == shortwave.DistributionMap());
+    AMREX_ALWAYS_ASSERT(l.raw.boxArray() == direct_shortwave.boxArray() &&
+                        l.raw.DistributionMap() == direct_shortwave.DistributionMap());
+    AMREX_ALWAYS_ASSERT(l.raw.boxArray() == longwave.boxArray() &&
+                        l.raw.DistributionMap() == longwave.DistributionMap());
+    AMREX_ALWAYS_ASSERT(l.raw.boxArray() == cos_zenith.boxArray() &&
+                        l.raw.DistributionMap() == cos_zenith.DistributionMap());
+    AMREX_ALWAYS_ASSERT(visible_fraction >= Real(0) && visible_fraction <= Real(1));
+    for (MFIter mfi(l.raw, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const Box& bx = mfi.tilebox();
+        const auto dst = l.raw.array(mfi);
+        const auto sw = shortwave.const_array(mfi);
+        const auto direct = direct_shortwave.const_array(mfi);
+        const auto lw = longwave.const_array(mfi);
+        const auto mu = cos_zenith.const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+            const Real total = sw(i,j,k);
+            const Real beam = amrex::min(amrex::max(direct(i,j,k), Real(0)),
+                                         amrex::max(total, Real(0)));
+            const Real diffuse = amrex::max(total - beam, Real(0));
+            dst(i,j,k,CosZen) = mu(i,j,k);
+            dst(i,j,k,Shortwave) = total;
+            dst(i,j,k,DirectVis) = visible_fraction*beam;
+            dst(i,j,k,DirectNir) = (Real(1)-visible_fraction)*beam;
+            dst(i,j,k,DiffuseVis) = visible_fraction*diffuse;
+            dst(i,j,k,DiffuseNir) = (Real(1)-visible_fraction)*diffuse;
+            dst(i,j,k,Longwave) = lw(i,j,k);
+        });
+    }
+    l.forcing_ready = true;
+}
 
 const MultiFab* TopographicShading::diagnostics (int lev) const
 {
@@ -214,8 +274,32 @@ void TopographicShading::interpolate_from_coarse (int lev)
     set_sun(lev, c.calday, c.declin);
 }
 
+bool TopographicShading::shadows_need_update (int lev, double time, Real interval,
+                                              bool level_has_direct_sun) const
+{
+    AMREX_ALWAYS_ASSERT(std::isfinite(time) && std::isfinite(interval) && interval >= 0);
+    const auto& l = *m_levels.at(lev);
+    return !l.shadows_ready || level_has_direct_sun != l.shadows_had_direct_sun ||
+           interval == Real(0) || time < l.shadow_update_time ||
+           time - l.shadow_update_time >= interval;
+}
+
+void TopographicShading::mark_shadows_updated (int lev, double time, bool level_has_direct_sun)
+{
+    AMREX_ALWAYS_ASSERT(std::isfinite(time));
+    auto& l = *m_levels.at(lev);
+    l.shadows_ready = true;
+    l.shadows_had_direct_sun = level_has_direct_sun;
+    l.shadow_update_time = time;
+}
+
+bool TopographicShading::has_direct_sun (int lev) const
+{
+    return m_levels.at(lev)->raw.max(CosZen) > Real(1.e-4);
+}
+
 void TopographicShading::apply (int lev, const TopographicShadingChoice& choice,
-                               const Vector<MultiFab*>& destinations)
+                               const Vector<MultiFab*>& destinations, bool update_shadows)
 {
     AMREX_ALWAYS_ASSERT(geometry_ready(lev) && forcing_ready(lev));
     auto& l = *m_levels.at(lev);
@@ -226,10 +310,15 @@ void TopographicShading::apply (int lev, const TopographicShadingChoice& choice,
     const auto dx = l.geom.CellSizeArray();
     const double calday = l.calday, declin = l.declin;
     Array4<const Real> terrain;
-    for (MFIter mfi(l.patch); mfi.isValid(); ++mfi) { terrain = l.patch.const_array(mfi); }
+    Array4<const Real> buildings;
+    for (MFIter mfi(l.patch); mfi.isValid(); ++mfi) {
+        terrain = l.patch.const_array(mfi);
+        buildings = l.patch.const_array(mfi);
+    }
     for (MFIter mfi(l.raw); mfi.isValid(); ++mfi) {
         auto g = l.ground.const_array(mfi);
         auto r = l.raw.const_array(mfi);
+        auto shadow = l.shadow.array(mfi);
         auto diag = l.diagnostic.array(mfi);
         GpuArray<Array4<Real>, NRad> out;
         for (int n = 0; n < NRad; ++n) {
@@ -260,25 +349,52 @@ void TopographicShading::apply (int lev, const TopographicShadingChoice& choice,
             const bool has_direct_sun = mu0 > Real(1.e-4);
             const bool midpoint_daytime = s.z > Real(1.e-4);
             const Real inc = midpoint_daytime ? erf_topography::incidence(hx,hy,s) : Real(0);
-            const bool shadow = has_direct_sun && choice.topo_shading &&
+            const bool traced_topo_shadow = update_shadows && has_direct_sun && choice.topo_shading &&
                 (!midpoint_daytime || erf_topography::shadowed(
                     i,j,terrain,ilo,ihi,jlo,jhi,px,py,dxp,dyp,s,choice.shadlen));
-            const Real factor = shadow ? Real(0) :
+            const bool traced_building_shadow = update_shadows && has_direct_sun && choice.if_building_shading &&
+                (!midpoint_daytime || erf_topography::shadowed_by_buildings(
+                    i,j,terrain,buildings,BuildingHeight,ilo,ihi,jlo,jhi,px,py,dxp,dyp,s,choice.shadlen));
+            if (update_shadows) {
+                shadow(i,j,k,0) = traced_topo_shadow ? Real(1) : Real(0);
+                shadow(i,j,k,1) = traced_building_shadow ? Real(1) : Real(0);
+            }
+            // A held mask remains geometrically valid between updates, but no
+            // direct beam is removed when the current sweep has none.
+            const bool topo_shadow = has_direct_sun && choice.topo_shading &&
+                (update_shadows ? traced_topo_shadow : shadow(i,j,k,0) != Real(0));
+            const bool building_shadow = has_direct_sun && choice.if_building_shading &&
+                (update_shadows ? traced_building_shadow : shadow(i,j,k,1) != Real(0));
+            // Keep the terrain/slope and building corrections independently
+            // diagnosable.  Their product is the only factor handed to the
+            // land model, so overlap removes the direct beam exactly once.
+            const Real terrain_factor = topo_shadow ? Real(0) :
                 ((has_direct_sun && choice.slope_rad) ? inc/mu0 : Real(1));
+            const Real building_factor = building_shadow ? Real(0) : Real(1);
+            const Real surface_factor = terrain_factor*building_factor;
             const Real direct = r(i,j,k,DirectVis) + r(i,j,k,DirectNir);
             const Real diffuse = r(i,j,k,DiffuseVis) + r(i,j,k,DiffuseNir);
             // Preserve the exact raw broadband flux when no adjustment is needed.
-            const Real sw = factor == Real(1) ? r(i,j,k,Shortwave) :
-                erf_topography::corrected_shortwave(direct,diffuse,factor);
-            diag(i,j,k,Shadow) = shadow ? Real(1) : Real(0);
-            diag(i,j,k,DirectFactor) = factor;
+            const Real terrain_sw = terrain_factor == Real(1) ? r(i,j,k,Shortwave) :
+                erf_topography::corrected_shortwave(direct,diffuse,terrain_factor);
+            const Real building_sw = building_factor == Real(1) ? r(i,j,k,Shortwave) :
+                erf_topography::corrected_shortwave(direct,diffuse,building_factor);
+            const Real surface_sw = surface_factor == Real(1) ? r(i,j,k,Shortwave) :
+                erf_topography::corrected_shortwave(direct,diffuse,surface_factor);
+            diag(i,j,k,Shadow) = topo_shadow ? Real(1) : Real(0);
+            diag(i,j,k,TerrainDirectFactor) = terrain_factor;
+            diag(i,j,k,BuildingDirectFactor) = building_factor;
+            diag(i,j,k,SurfaceDirectFactor) = surface_factor;
             diag(i,j,k,Incidence) = inc;
             diag(i,j,k,UnshadedSW) = r(i,j,k,Shortwave);
-            diag(i,j,k,TerrainSW) = sw;
+            diag(i,j,k,TerrainSW) = terrain_sw;
+            diag(i,j,k,BuildingSW) = building_sw;
+            diag(i,j,k,SurfaceSW) = surface_sw;
+            diag(i,j,k,BuildingShadow) = building_shadow ? Real(1) : Real(0);
             for (int n = 0; n < NRad; ++n) {
                 if (out[n]) {
-                    out[n](i,j,0) = n == Shortwave ? sw :
-                        ((n == DirectVis || n == DirectNir) ? factor*r(i,j,k,n) : r(i,j,k,n));
+                    out[n](i,j,0) = n == Shortwave ? surface_sw :
+                        ((n == DirectVis || n == DirectNir) ? surface_factor*r(i,j,k,n) : r(i,j,k,n));
                 }
             }
         });

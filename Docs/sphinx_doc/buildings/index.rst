@@ -62,9 +62,20 @@ on its own page: :ref:`sec:BuildingsIFInputs`, :ref:`sec:IBSEBInputs` and
 |                                  | ``erf.buildings_type = ImmersedForcing``, in the format  |                    |                  |
 |                                  | of ``erf.terrain_file_name`` (see :ref:`inputs-terrain`);|                    |                  |
 |                                  | it may cover only part of the domain: the height is      |                    |                  |
-|                                  | zero outside the table                                   |                    |                  |
+|                                  | zero outside the table; non-periodic WRFInput and        |                    |                  |
+|                                  | Metgrid cases store only that local footprint during EB  |                    |                  |
+|                                  | construction; in a non-periodic WRFInput case it takes   |                    |                  |
+|                                  | precedence over the optional ``building_heights``        |                    |                  |
+|                                  | variable in the wrfinput files                            |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+
-| **erf.buildings_fc_factories**   | use native face-centered EB factories for immersed       | Boolean            | false            |
-|                                  | buildings with ``StaticFittedMesh`` terrain; see         |                    |                  |
+| **erf.buildings_fc_factories**   | use native face-centered EB factories for immersed       | Boolean            | conditional      |
+|                                  | buildings with ``StaticFittedMesh`` or no terrain;       |                    |                  |
+|                                  | default false for the former and true for the latter;    |                    |                  |
+|                                  | set false for complex idealized building geometry;       |                    |                  |
+|                                  | :ref:`sec:BuildingsIFInputs`                             |                    |                  |
++----------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.building_if_lev_active**   | enable immersed-building blanking, forcing, landmask     | 0 or 1 per level  | 1 on every       |
+|                                  | changes and IBSEB on each AMR level; one value applies   |                    | level            |
+|                                  | to every level; input building heights are still read;   |                    |                  |
 |                                  | :ref:`sec:BuildingsIFInputs`                             |                    |                  |
 +----------------------------------+----------------------------------------------------------+--------------------+------------------+

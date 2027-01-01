@@ -20,10 +20,14 @@ Each leg ran in its own directory under run_dir and wrote a plotfile every step:
             must appear as in noregrid, and on the step each appears its soil temperature,
             soil wetness and vegetation fraction must be those of its own file, which differ
             from d01's (make_wrfinput.SLM_LAND), not its parent's
+  slm_twostream
+            a vertically refined, shallow delayed d02 with SLM and TwoStream: its DZS must
+            be its own file's values, which differ from the configured d01 defaults
 """
 
 import argparse
 import filecmp
+import math
 from pathlib import Path
 import sys
 
@@ -119,6 +123,80 @@ def check_slm_land(leg, read_fields):
         print(f"{leg.name}: {name} holds the land state of its own file on {first.name}")
 
 
+def require_finite_close(got, want, tolerance, description):
+    """Reject both wrong values and non-finite values from an SLM plotfile."""
+    if not math.isfinite(got) or abs(got - want) > tolerance:
+        raise AssertionError(f"{description} is {got}, expected {want} within {tolerance}")
+
+
+def check_slm_twostream_land(leg, read_fields):
+    """The shallow, vertically refined delayed d02 must retain the soil state from its own
+    file. DZS and ZS are exact initialization data; the first ground solve can slightly change
+    TSLB and SMOIS, so those use their physically insignificant one-step tolerances."""
+    from make_wrfinput import SLM_LAND  # noqa: E402 (beside this script)
+    lsm = sorted(p for p in leg.glob("plt_lsm_?????") if (p / "Header").exists())
+    first = next((p for p in lsm if levels(p) > 1), None)
+    if first is None:
+        raise AssertionError(f"{leg}: no SLM plotfile has delayed level 1")
+    fields = ["soil_thickness", "node_z", "tsoil", "wsoil", "veg_frac",
+              "vegtype", "soiltype"]
+    own = read_fields(str(first), fields, 1)[1]
+    base = read_fields(str(first), fields, 0)[1]
+    want = SLM_LAND["d02"]
+    d01 = SLM_LAND["d01"]
+    want_zs = tuple(sum(want["DZS"][:layer]) + 0.5 * want["DZS"][layer]
+                    for layer in range(len(want["DZS"])))
+    (ilo, jlo, _), (ihi, jhi, _) = D02
+    for i in range(ilo, ihi + 1):
+        for j in range(jlo, jhi + 1):
+            for layer, source_layer in enumerate(reversed(range(len(want["DZS"])))):
+                prefix = f"{first}: d02 at ({i},{j}), layer {layer}"
+                # WRFInput stores the generated values as float32; allow that
+                # representation error while still rejecting d01's 0.1/0.3/...
+                # allocation defaults.
+                require_finite_close(own["soil_thickness"][i][j][layer],
+                                     want["DZS"][source_layer], 1.0e-6,
+                                     prefix + " soil thickness")
+                require_finite_close(own["node_z"][i][j][layer], want_zs[source_layer],
+                                     1.0e-6, prefix + " node depth")
+                require_finite_close(own["tsoil"][i][j][layer],
+                                     want["TSLB"][source_layer], 0.05,
+                                     prefix + " soil temperature")
+                # SLM stores SMOIS divided by porosity. The d01 and d02 cells use the
+                # same loam, so their ratio removes that conversion.
+                got_wetness = own["wsoil"][i][j][layer] / base["wsoil"][0][0][layer]
+                want_wetness = want["SMOIS"][source_layer] / d01["SMOIS"][source_layer]
+                require_finite_close(got_wetness, want_wetness, 1.0e-3,
+                                     prefix + " soil wetness relative to d01")
+            require_finite_close(own["veg_frac"][i][j][3], 0.01 * want["VEGFRA"],
+                                 1.0e-6, f"{first}: d02 vegetation fraction at ({i},{j})")
+            require_finite_close(own["vegtype"][i][j][3], 10.0, 0.0,
+                                 f"{first}: d02 vegetation type at ({i},{j})")
+            require_finite_close(own["soiltype"][i][j][3], 6.0, 0.0,
+                                 f"{first}: d02 soil type at ({i},{j})")
+    print(f"{leg.name}: delayed d02 retains its file's DZS, ZS, TSLB, SMOIS and land types "
+          f"on {first.name}")
+
+
+def self_test():
+    """Exercise every comparison band without a plotfile reader."""
+    bad_values = (
+        (math.nan, 0.12, 1.0e-6, "non-finite DZS"),
+        (0.10, 0.12, 1.0e-6, "d01 DZS allocation default"),
+        (290.0, 289.0, 0.05, "TSLB"),
+        (0.20, 0.23, 1.0e-3, "SMOIS ratio"),
+        (0.54, 0.55, 1.0e-6, "vegetation fraction"),
+        (9.0, 10.0, 0.0, "vegetation type"),
+    )
+    for got, want, tolerance, field in bad_values:
+        try:
+            require_finite_close(got, want, tolerance, f"checker self-test {field}")
+        except AssertionError as err:
+            print(f"self-test rejected bad value: {err}")
+        else:
+            raise AssertionError("checker self-test accepted a bad value")
+
+
 def same_files(a, b, names):
     """Compare the plotfiles of two legs byte for byte (job_info holds wall-clock data)."""
     compared = 0
@@ -137,9 +215,15 @@ def same_files(a, b, names):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("run_dir", type=Path)
-    parser.add_argument("plotfile_reader", type=Path)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("run_dir", nargs="?", type=Path)
+    parser.add_argument("plotfile_reader", nargs="?", type=Path)
     args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return
+    if args.run_dir is None or args.plotfile_reader is None:
+        parser.error("run_dir and plotfile_reader are required unless --self-test is given")
     sys.path.insert(0, str(args.plotfile_reader))
     from erf_plotfile import _read_cell_h, read_fields  # noqa: E402
 
@@ -149,6 +233,7 @@ def main():
     check_timing(args.run_dir / "dt02", (2.0, 4.0), _read_cell_h)
     check_timing(args.run_dir / "slm", (2.0, 4.0), _read_cell_h)
     check_slm_land(args.run_dir / "slm", read_fields)
+    check_slm_twostream_land(args.run_dir / "slm_twostream", read_fields)
 
     names = [p.name for p in plotfiles(noregrid)]
     n = same_files(noregrid, args.run_dir / "regrid1", names)

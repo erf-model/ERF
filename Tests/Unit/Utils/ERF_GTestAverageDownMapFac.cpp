@@ -170,8 +170,10 @@ void check_direction (const Levels& L, int dir, bool uniform)
         });
     } else {
         // The plain face average, what the coarse faces got before, is off by much more than
-        // the tolerance, so the check above tells the two apart
-        EXPECT_GT(max_plain_err, Real(1.e3) * tol_rel) << "dir " << dir;
+        // the tolerance, so the check above tells the two apart. It is off by 2e-3 to 7e-3 here,
+        // which is 200 or more times the float tolerance, so in float the margin is 100
+        const Real margin = (sizeof(Real) == 8) ? Real(1.e3) : Real(1.e2);
+        EXPECT_GT(max_plain_err, margin * tol_rel) << "dir " << dir;
     }
 }
 

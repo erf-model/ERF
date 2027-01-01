@@ -1,5 +1,6 @@
 #include "ERF_WSM6.H"
 #include "ERF_WSM6_Fortran_Interface.H"
+#include "ERF_ActiveColumns.H"
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_WSMIceNumber.H"
 #include "ERF_Constants.H"
@@ -15,7 +16,6 @@
 #include <vector>
 
 using namespace amrex;
-
 
 // ---------------------------------------------------------------
 // WSM6 device-callable free functions (Rule 16, Rule 18)
@@ -97,51 +97,14 @@ Real wsm6_lamdag (Real x, Real y, Real pidn0g_arg) {
 // by reference — loop over (i,j,k) is provided by ParallelFor
 // ---------------------------------------------------------------
 
+// Column work arrays for sedimentation. Rain and cloud ice use w and rq; snow and graupel
+// fall together, with one wind w_sg.
 namespace WSM6SedCellScratch {
-    enum {
-        wd = 0,
-        wa,
-        wa2,
-        qn,
-        qn2,
-        dz,
-        ww,
-        qq,
-        qq2,
-        was,
-        den,
-        denfac,
-        tk,
-        qr,
-        qr2,
-        tmp,
-        tmp1,
-        tmp2,
-        tmp3,
-        workr_col,
-        worka_col,
-        denqrs1_col,
-        denqrs2_col,
-        denqrs3_col,
-        qsum_col,
-        work1c_col,
-        denqci_col,
-        NumComps
-    };
+    enum { w = 0, rq, w_sg, rq_s, rq_g, NumComps };
 }
 
 namespace WSM6SedNodeScratch {
-    enum {
-        wi = 0,
-        zi,
-        za,
-        dza,
-        qa,
-        qa2,
-        qmi,
-        qpi,
-        NumComps
-    };
+    enum { zi = 0, za, dza, qa, qa2, qmi, qpi, NumComps };
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -223,106 +186,44 @@ void wsm6_slope_graup_cell (Real qg, Real den, Real denfac,
     if (qg <= Real(0.0)) vt = Real(0.0);
 }
 
+// Fall of the lowest km levels of a column. The caller sets the cell faces zi, and rq to rho*q;
+// on return rq is what each cell then holds. See sedimentation_num_levels for km.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void wsm6_nislfv_rain_plm_scratch (int km,
                                    int ww_comp,
                                    int rq_comp,
                                    Real* precip, Real dt,
                                    int iter,
+                                   Array4<Real const> const& dz_arr,
+                                   Array4<Real const> const& den_arr,
+                                   Array4<Real const> const& denfac_arr,
                                    Array4<Real> const& sed_cell,
                                    Array4<Real> const& sed_node,
-                                   int i_s, int j_s, int klo_s)
+                                   int i_s, int j_s, int klo_s,
+                                   Real pvtr)
 {
-    auto DZ = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::dz);
-    };
-    auto WW = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::ww);
-    };
-    auto QQ = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qq);
-    };
-    auto WD = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::wd);
-    };
-    auto WA = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::wa);
-    };
-    auto WAS = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::was);
-    };
-    auto DEN = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::den);
-    };
-    auto DENFAC = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::denfac);
-    };
-    auto QN = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qn);
-    };
-    auto QR = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qr);
-    };
-    auto TMP = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tmp);
-    };
-    auto TMP1 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tmp1);
-    };
-    auto TMP2 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tmp2);
-    };
-    auto TMP3 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tmp3);
-    };
-
-    auto WI = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::wi);
-    };
-    auto ZI = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::zi);
-    };
-    auto ZA = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::za);
-    };
-    auto DZA = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::dza);
-    };
-    auto QA = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qa);
-    };
-    auto QMI = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qmi);
-    };
-    auto QPI = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qpi);
-    };
+    auto DZ     = [&](int k) -> amrex::Real { return dz_arr(i_s, j_s, klo_s + k); };
+    auto DEN    = [&](int k) -> amrex::Real { return den_arr(i_s, j_s, klo_s + k); };
+    auto DENFAC = [&](int k) -> amrex::Real { return denfac_arr(i_s, j_s, klo_s + k); };
+    auto WW  = [&](int k) -> amrex::Real& { return sed_cell(i_s, j_s, klo_s + k, ww_comp); };
+    auto RQ  = [&](int k) -> amrex::Real& { return sed_cell(i_s, j_s, klo_s + k, rq_comp); };
+    auto ZI  = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::zi); };
+    auto ZA  = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::za); };
+    auto DZA = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::dza); };
+    auto QA  = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qa); };
+    auto QMI = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qmi); };
+    auto QPI = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qpi); };
 
     constexpr Real pi = Real(3.141592653589793238462643383279502884);
-    auto rgmma = [](Real x) -> Real {
-        if (x == Real(1.0)) return Real(0.0);
-        constexpr Real euler = Real(0.577215664901532);
-        Real rg = x * std::exp(euler * x);
-        for (int ii = 1; ii <= 10000; ++ii) {
-            const Real y = static_cast<Real>(ii);
-            rg = rg * (Real(1.0) + x / y) * std::exp(-x / y);
-        }
-        return Real(1.0) / rg;
-    };
-
     const Real pidn0r = pi * Real(rhoh2o) * WSM6::n0r;
     const Real rslopermax = Real(1.0) / WSM6::lamdarmax;
     const Real rsloperbmax = std::pow(rslopermax, WSM6::bvtr);
     const Real rsloper2max = rslopermax * rslopermax;
     const Real rsloper3max = rsloper2max * rslopermax;
-    const Real pvtr = WSM6::avtr * rgmma(Real(4.0) + WSM6::bvtr) / Real(6.0);
 
     Real allold = Real(0.0);
     for (int k = 0; k < km; ++k) {
-        QQ(k) = sed_cell(i_s, j_s, klo_s + k, rq_comp);
-        WW(k) = sed_cell(i_s, j_s, klo_s + k, ww_comp);
-        WD(k) = WW(k);
-        allold += QQ(k);
+        allold += RQ(k);
     }
 
     precip[0] = Real(0.0);
@@ -330,74 +231,70 @@ void wsm6_nislfv_rain_plm_scratch (int km,
         return;
     }
 
-    ZI(0) = Real(0.0);
-    for (int k = 0; k < km; ++k) {
-        ZI(k + 1) = ZI(k) + DZ(k);
-    }
-
-    auto update_wind_and_state = [&](void) {
-        WI(0) = WW(0);
-        WI(km) = WW(km - 1);
-        for (int k = 1; k < km; ++k) {
-            WI(k) = (WW(k) * DZ(k - 1) + WW(k - 1) * DZ(k)) / (DZ(k - 1) + DZ(k));
-        }
-
-        WI(0) = WW(0);
-        WI(1) = Real(0.5) * (WW(1) + WW(0));
-        for (int k = 2; k < km - 1; ++k) {
-            WI(k) = Real(9.0) / Real(16.0) * (WW(k) + WW(k - 1))
-                  - Real(1.0) / Real(16.0) * (WW(k + 1) + WW(k - 2));
-        }
-        if (km > 1) {
-            WI(km - 1) = Real(0.5) * (WW(km - 1) + WW(km - 2));
-            WI(km) = WW(km - 1);
-        }
-
-        for (int k = 1; k < km; ++k) {
-            if (WW(k) == Real(0.0)) WI(k) = WW(k - 1);
-        }
-
-        const Real con1 = Real(0.05);
+    const Real con1 = Real(0.05);
+    // One pass down the column: the departure point za of each cell bottom and the thickness dza
+    // of each cell once it has moved. The winds are carried from level to level, so f may
+    // overwrite WW(k).
+    auto sweep = [&](auto const& f) {
+        Real w_up = Real(0.0);                           // WW(k+1)
+        Real w    = WW(km - 1);                          // WW(k)
+        Real w_m1 = (km > 1) ? WW(km - 2) : Real(0.0);   // WW(k-1)
+        Real wi_up = w;
+        Real za_up = ZI(km) - wi_up * dt;
         for (int k = km - 1; k >= 0; --k) {
-            const Real decfl = (WI(k + 1) - WI(k)) * dt / DZ(k);
-            if (decfl > con1) {
-                WI(k) = WI(k + 1) - con1 * DZ(k) / dt;
+            const Real w_m2 = (k > 1) ? WW(k - 2) : Real(0.0);
+            const Real dz = DZ(k);
+            Real wi;
+            if (k == 0) {
+                wi = w;
+            } else if (w == Real(0.0)) {
+                wi = w_m1;
+            } else if (k == 1 || k == km - 1) {
+                wi = Real(0.5) * (w + w_m1);
+            } else {
+                wi = Real(9.0) / Real(16.0) * (w + w_m1)
+                   - Real(1.0) / Real(16.0) * (w_up + w_m2);
             }
+            const Real decfl = (wi_up - wi) * dt / dz;
+            if (decfl > con1) {
+                wi = wi_up - con1 * dz / dt;
+            }
+            const Real za = ZI(k) - wi * dt;
+            Real dza = za_up - za;
+            if (dza <= Real(0.0)) { dza = dz; }
+            f(k, w, dz, za, dza);
+            w_up = w;
+            w    = w_m1;
+            w_m1 = w_m2;
+            wi_up = wi;
+            za_up = za;
         }
-
-        for (int k = 0; k <= km; ++k) {
-            ZA(k) = ZI(k) - WI(k) * dt;
-        }
-
-        for (int k = 0; k < km; ++k) {
-            DZA(k) = ZA(k + 1) - ZA(k);
-            if (DZA(k) <= Real(0.0)) DZA(k) = DZ(k);
-        }
-        DZA(km) = ZI(km) - ZA(km);
-        if (DZA(km) <= Real(0.0)) DZA(km) = DZ(km > 0 ? km - 1 : 0);
-        for (int k = 0; k < km; ++k) {
-            QA(k) = QQ(k) * DZ(k) / DZA(k);
-            QR(k) = QA(k) / DEN(k);
-        }
-        QA(km) = Real(0.0);
     };
 
-    update_wind_and_state();
-
     if (iter > 0) {
-        for (int k = 0; k < km; ++k) {
-            wsm6_slope_rain_cell(QR(k), DEN(k), DENFAC(k), pidn0r,
+        // Average the wind with the fall speed of what the first guess leaves in each cell
+        sweep([&](int k, Real w, Real dz, Real /*za*/, Real dza) {
+            const Real den = DEN(k);
+            const Real qr = RQ(k) * dz / dza / den;
+            Real rslope, rslopeb, rslope2, rslope3, vt;
+            wsm6_slope_rain_cell(qr, den, DENFAC(k), pidn0r,
                                  WSM6::qcrmin,
                                  rslopermax, rsloperbmax, rsloper2max,
                                  rsloper3max, WSM6::bvtr, pvtr,
-                                 TMP(k), TMP1(k), TMP2(k), TMP3(k), WA(k));
-        }
-        for (int k = 0; k < km; ++k) {
-            WW(k) = Real(0.5) * (WD(k) + WA(k));
-            WAS(k) = WA(k);
-        }
-        update_wind_and_state();
+                                 rslope, rslopeb, rslope2, rslope3, vt);
+            WW(k) = Real(0.5) * (w + vt);
+        });
     }
+
+    ZA(km) = ZI(km) - WW(km - 1) * dt;
+    DZA(km) = ZI(km) - ZA(km);
+    if (DZA(km) <= Real(0.0)) { DZA(km) = DZ(km - 1); }
+    QA(km) = Real(0.0);
+    sweep([&](int k, Real /*w*/, Real dz, Real za, Real dza) {
+        ZA(k) = za;
+        DZA(k) = dza;
+        QA(k) = RQ(k) * dz / dza;
+    });
 
     for (int k = 1; k < km; ++k) {
         const Real dip = (QA(k + 1) - QA(k)) / (DZA(k + 1) + DZA(k));
@@ -420,7 +317,7 @@ void wsm6_nislfv_rain_plm_scratch (int km,
     QPI(km) = QA(km);
 
     for (int k = 0; k < km; ++k) {
-        QN(k) = Real(0.0);
+        RQ(k) = Real(0.0);
     }
 
     int kb = 0;
@@ -464,7 +361,7 @@ void wsm6_nislfv_rain_plm_scratch (int km,
             const Real qqd = Real(0.5) * (QPI(kb) - QMI(kb));
             const Real qqh = qqd * th2 + QMI(kb) * th;
             const Real qql = qqd * tl2 + QMI(kb) * tl;
-            QN(k) = (qqh - qql) / (th - tl);
+            RQ(k) = (qqh - qql) / (th - tl);
         } else if (kt > kb) {
             const Real tl = (ZI(k) - ZA(kb)) / DZA(kb);
             const Real tl2 = tl * tl;
@@ -484,7 +381,7 @@ void wsm6_nislfv_rain_plm_scratch (int km,
             const Real dqh = Real(0.5) * (QPI(kt) - QMI(kt)) * th2 + QMI(kt) * th;
             zsum += th * DZA(kt);
             qsum += dqh * DZA(kt);
-            QN(k) = qsum / zsum;
+            RQ(k) = qsum / zsum;
         }
     }
 
@@ -499,12 +396,10 @@ void wsm6_nislfv_rain_plm_scratch (int km,
         }
     }
 
-    for (int k = 0; k < km; ++k) {
-        sed_cell(i_s, j_s, klo_s + k, rq_comp) = QN(k);
-        sed_cell(i_s, j_s, klo_s + k, ww_comp) = WW(k);
-    }
 }
 
+// Fall of the lowest km levels of a column. The caller sets the cell faces zi, and rq to rho*q;
+// on return rq is what each cell then holds. See sedimentation_num_levels for km.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void wsm6_nislfv_rain_plm6_scratch (int km,
                                     int ww_comp,
@@ -512,132 +407,44 @@ void wsm6_nislfv_rain_plm6_scratch (int km,
                                     int rq2_comp,
                                     Real* precip1, Real* precip2, Real dt,
                                     int iter,
+                                    Array4<Real const> const& dz_arr,
+                                    Array4<Real const> const& den_arr,
+                                    Array4<Real const> const& denfac_arr,
+                                    Array4<Real const> const& t_arr,
                                     Array4<Real> const& sed_cell,
                                     Array4<Real> const& sed_node,
-                                    int i_s, int j_s, int klo_s)
+                                    int i_s, int j_s, int klo_s,
+                                    Real pvts, Real pvtg, Real bvtg, Real pidn0g,
+                                    Real rslopegmax, Real rslopegbmax,
+                                    Real rslopeg2max, Real rslopeg3max)
 {
-    auto DZ = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::dz);
-    };
-    auto WW = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::ww);
-    };
-    auto QQ = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qq);
-    };
-    auto QQ2 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qq2);
-    };
-    auto WD = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::wd);
-    };
-    auto WA = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::wa);
-    };
-    auto WA2 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::wa2);
-    };
-    auto WAS = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::was);
-    };
-    auto DEN = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::den);
-    };
-    auto DENFAC = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::denfac);
-    };
-    auto TK = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tk);
-    };
-    auto QN = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qn);
-    };
-    auto QN2 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qn2);
-    };
-    auto QR = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qr);
-    };
-    auto QR2 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::qr2);
-    };
-    auto TMP = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tmp);
-    };
-    auto TMP1 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tmp1);
-    };
-    auto TMP2 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tmp2);
-    };
-    auto TMP3 = [&](int k) -> amrex::Real& {
-        return sed_cell(i_s, j_s, klo_s + k, WSM6SedCellScratch::tmp3);
-    };
-
-    auto WI = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::wi);
-    };
-    auto ZI = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::zi);
-    };
-    auto ZA = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::za);
-    };
-    auto DZA = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::dza);
-    };
-    auto QA = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qa);
-    };
-    auto QA2 = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qa2);
-    };
-    auto QMI = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qmi);
-    };
-    auto QPI = [&](int k) -> amrex::Real& {
-        return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qpi);
-    };
+    auto DZ     = [&](int k) -> amrex::Real { return dz_arr(i_s, j_s, klo_s + k); };
+    auto DEN    = [&](int k) -> amrex::Real { return den_arr(i_s, j_s, klo_s + k); };
+    auto DENFAC = [&](int k) -> amrex::Real { return denfac_arr(i_s, j_s, klo_s + k); };
+    auto TK     = [&](int k) -> amrex::Real { return t_arr(i_s, j_s, klo_s + k); };
+    auto WW  = [&](int k) -> amrex::Real& { return sed_cell(i_s, j_s, klo_s + k, ww_comp); };
+    auto RQ  = [&](int k) -> amrex::Real& { return sed_cell(i_s, j_s, klo_s + k, rq_comp); };
+    auto RQ2 = [&](int k) -> amrex::Real& { return sed_cell(i_s, j_s, klo_s + k, rq2_comp); };
+    auto ZI  = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::zi); };
+    auto ZA  = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::za); };
+    auto DZA = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::dza); };
+    auto QA  = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qa); };
+    auto QA2 = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qa2); };
+    auto QMI = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qmi); };
+    auto QPI = [&](int k) -> amrex::Real& { return sed_node(i_s, j_s, klo_s + k, WSM6SedNodeScratch::qpi); };
 
     constexpr Real pi = Real(3.141592653589793238462643383279502884);
-    auto rgmma = [](Real x) -> Real {
-        if (x == Real(1.0)) return Real(0.0);
-        constexpr Real euler = Real(0.577215664901532);
-        Real rg = x * std::exp(euler * x);
-        for (int ii = 1; ii <= 10000; ++ii) {
-            const Real y = static_cast<Real>(ii);
-            rg = rg * (Real(1.0) + x / y) * std::exp(-x / y);
-        }
-        return Real(1.0) / rg;
-    };
-
     const Real dens = WSM6::dens_snow;
-    const Real n0g = Real(4.0e6);
-    const Real deng = Real(500.0);
-    const Real avtg = Real(330.0);
-    const Real bvtg = Real(0.8);
-    const Real lamdagmax = Real(6.0e4);
 
     const Real pidn0s = pi * dens * WSM6::n0s;
-    const Real pidn0g = pi * deng * n0g;
     const Real rslopesmax = Real(1.0) / WSM6::lamdasmax;
     const Real rslopesbmax = std::pow(rslopesmax, WSM6::bvts);
     const Real rslopes2max = rslopesmax * rslopesmax;
     const Real rslopes3max = rslopes2max * rslopesmax;
-    const Real rslopegmax = Real(1.0) / lamdagmax;
-    const Real rslopegbmax = std::pow(rslopegmax, bvtg);
-    const Real rslopeg2max = rslopegmax * rslopegmax;
-    const Real rslopeg3max = rslopeg2max * rslopegmax;
-    const Real pvts = WSM6::avts * rgmma(Real(4.0) + WSM6::bvts) / Real(6.0);
-    const Real pvtg = avtg * rgmma(Real(4.0) + bvtg) / Real(6.0);
 
     Real allold = Real(0.0);
     for (int k = 0; k < km; ++k) {
-        QQ(k) = sed_cell(i_s, j_s, klo_s + k, rq_comp);
-        QQ2(k) = sed_cell(i_s, j_s, klo_s + k, rq2_comp);
-        WW(k) = sed_cell(i_s, j_s, klo_s + k, ww_comp);
-        WD(k) = WW(k);
-        allold += QQ(k) + QQ2(k);
+        allold += RQ(k) + RQ2(k);
     }
 
     precip1[0] = Real(0.0);
@@ -646,104 +453,94 @@ void wsm6_nislfv_rain_plm6_scratch (int km,
         return;
     }
 
-    ZI(0) = Real(0.0);
-    for (int k = 0; k < km; ++k) {
-        ZI(k + 1) = ZI(k) + DZ(k);
-    }
-
-    auto update_wind_and_state = [&](void) {
-        WI(0) = WW(0);
-        WI(km) = WW(km - 1);
-        for (int k = 1; k < km; ++k) {
-            WI(k) = (WW(k) * DZ(k - 1) + WW(k - 1) * DZ(k)) / (DZ(k - 1) + DZ(k));
-        }
-
-        WI(0) = WW(0);
-        WI(1) = Real(0.5) * (WW(1) + WW(0));
-        for (int k = 2; k < km - 1; ++k) {
-            WI(k) = Real(9.0) / Real(16.0) * (WW(k) + WW(k - 1))
-                  - Real(1.0) / Real(16.0) * (WW(k + 1) + WW(k - 2));
-        }
-        if (km > 1) {
-            WI(km - 1) = Real(0.5) * (WW(km - 1) + WW(km - 2));
-            WI(km) = WW(km - 1);
-        }
-
-        for (int k = 1; k < km; ++k) {
-            if (WW(k) == Real(0.0)) WI(k) = WW(k - 1);
-        }
-
-        const Real con1 = Real(0.05);
+    const Real con1 = Real(0.05);
+    // One pass down the column: the departure point za of each cell bottom and the thickness dza
+    // of each cell once it has moved. The winds are carried from level to level, so f may
+    // overwrite WW(k).
+    auto sweep = [&](auto const& f) {
+        Real w_up = Real(0.0);                           // WW(k+1)
+        Real w    = WW(km - 1);                          // WW(k)
+        Real w_m1 = (km > 1) ? WW(km - 2) : Real(0.0);   // WW(k-1)
+        Real wi_up = w;
+        Real za_up = ZI(km) - wi_up * dt;
         for (int k = km - 1; k >= 0; --k) {
-            const Real decfl = (WI(k + 1) - WI(k)) * dt / DZ(k);
-            if (decfl > con1) {
-                WI(k) = WI(k + 1) - con1 * DZ(k) / dt;
+            const Real w_m2 = (k > 1) ? WW(k - 2) : Real(0.0);
+            const Real dz = DZ(k);
+            Real wi;
+            if (k == 0) {
+                wi = w;
+            } else if (w == Real(0.0)) {
+                wi = w_m1;
+            } else if (k == 1 || k == km - 1) {
+                wi = Real(0.5) * (w + w_m1);
+            } else {
+                wi = Real(9.0) / Real(16.0) * (w + w_m1)
+                   - Real(1.0) / Real(16.0) * (w_up + w_m2);
             }
+            const Real decfl = (wi_up - wi) * dt / dz;
+            if (decfl > con1) {
+                wi = wi_up - con1 * dz / dt;
+            }
+            const Real za = ZI(k) - wi * dt;
+            Real dza = za_up - za;
+            if (dza <= Real(0.0)) { dza = dz; }
+            f(k, w, dz, za, dza);
+            w_up = w;
+            w    = w_m1;
+            w_m1 = w_m2;
+            wi_up = wi;
+            za_up = za;
         }
-
-        for (int k = 0; k <= km; ++k) {
-            ZA(k) = ZI(k) - WI(k) * dt;
-        }
-
-        for (int k = 0; k < km; ++k) {
-            DZA(k) = ZA(k + 1) - ZA(k);
-            if (DZA(k) <= Real(0.0)) DZA(k) = DZ(k);
-        }
-        DZA(km) = ZI(km) - ZA(km);
-        if (DZA(km) <= Real(0.0)) DZA(km) = DZ(km > 0 ? km - 1 : 0);
-        for (int k = 0; k < km; ++k) {
-            QA(k) = QQ(k) * DZ(k) / DZA(k);
-            QA2(k) = QQ2(k) * DZ(k) / DZA(k);
-            QR(k) = QA(k) / DEN(k);
-            QR2(k) = QA2(k) / DEN(k);
-        }
-        QA(km) = Real(0.0);
-        QA2(km) = Real(0.0);
     };
 
-    update_wind_and_state();
-
     if (iter > 0) {
-        Real n0sfac_dummy;
-        for (int k = 0; k < km; ++k) {
-            wsm6_slope_snow_cell(QR(k), DEN(k), DENFAC(k), TK(k), pidn0s,
+        // Average the wind with the fall speed of what the first guess leaves in each cell
+        sweep([&](int k, Real w, Real dz, Real /*za*/, Real dza) {
+            const Real den = DEN(k);
+            const Real denfac = DENFAC(k);
+            const Real qr  = RQ(k) * dz / dza / den;
+            const Real qr2 = RQ2(k) * dz / dza / den;
+            Real rslope, rslopeb, rslope2, rslope3, vt_s, vt_g, n0sfac_dummy;
+            wsm6_slope_snow_cell(qr, den, denfac, TK(k), pidn0s,
                                  Real(0.12), Real(1.0e11), Real(2.0e6),
                                  Real(273.15), Real(WSM6::qcrmin),
                                  rslopesmax, rslopesbmax, rslopes2max,
                                  rslopes3max, WSM6::bvts, pvts,
-                                 TMP(k), TMP1(k), TMP2(k), TMP3(k),
-                                 WA(k), n0sfac_dummy);
-            wsm6_slope_graup_cell(QR2(k), DEN(k), DENFAC(k), pidn0g,
+                                 rslope, rslopeb, rslope2, rslope3,
+                                 vt_s, n0sfac_dummy);
+            wsm6_slope_graup_cell(qr2, den, denfac, pidn0g,
                                   Real(WSM6::qcrmin), rslopegmax,
                                   rslopegbmax, rslopeg2max, rslopeg3max,
-                                  Real(0.8), pvtg,
-                                  TMP(k), TMP1(k), TMP2(k), TMP3(k),
-                                  WA2(k));
-        }
-        for (int k = 0; k < km; ++k) {
-            const Real tmpq = amrex::max(QR(k) + QR2(k), Real(1.0e-15));
-            if (tmpq > Real(1.0e-15)) {
-                WA(k) = (WA(k) * QR(k) + WA2(k) * QR2(k)) / tmpq;
-            } else {
-                WA(k) = Real(0.0);
-            }
-        }
-        for (int k = 0; k < km; ++k) {
-            WW(k) = Real(0.5) * (WD(k) + WA(k));
-            WAS(k) = WA(k);
-        }
-        update_wind_and_state();
+                                  bvtg, pvtg,
+                                  rslope, rslopeb, rslope2, rslope3,
+                                  vt_g);
+            const Real tmpq = amrex::max(qr + qr2, Real(1.0e-15));
+            const Real wa = (tmpq > Real(1.0e-15))
+                ? (vt_s * qr + vt_g * qr2) / tmpq
+                : Real(0.0);
+            WW(k) = Real(0.5) * (w + wa);
+        });
     }
 
+    ZA(km) = ZI(km) - WW(km - 1) * dt;
+    DZA(km) = ZI(km) - ZA(km);
+    if (DZA(km) <= Real(0.0)) { DZA(km) = DZ(km - 1); }
+    QA(km) = Real(0.0);
+    QA2(km) = Real(0.0);
+    sweep([&](int k, Real /*w*/, Real dz, Real za, Real dza) {
+        ZA(k) = za;
+        DZA(k) = dza;
+        QA(k) = RQ(k) * dz / dza;
+        QA2(k) = RQ2(k) * dz / dza;
+    });
+
     for (int ist = 0; ist < 2; ++ist) {
-        const int qn_comp = (ist == 0)
-            ? WSM6SedCellScratch::qn
-            : WSM6SedCellScratch::qn2;
+        const int rq_dst_comp = (ist == 0) ? rq_comp : rq2_comp;
         const int qa_comp = (ist == 0)
             ? WSM6SedNodeScratch::qa
             : WSM6SedNodeScratch::qa2;
         auto QN_DST = [&](int k) -> Real& {
-            return sed_cell(i_s,j_s,klo_s+k,qn_comp);
+            return sed_cell(i_s,j_s,klo_s+k,rq_dst_comp);
         };
         auto QA_SRC = [&](int k) -> Real& {
             return sed_node(i_s,j_s,klo_s+k,qa_comp);
@@ -848,12 +645,6 @@ void wsm6_nislfv_rain_plm6_scratch (int km,
             }
         }
         *precip_dst = precip;
-    }
-
-    for (int k = 0; k < km; ++k) {
-        sed_cell(i_s, j_s, klo_s + k, rq_comp) = QN(k);
-        sed_cell(i_s, j_s, klo_s + k, rq2_comp) = QN2(k);
-        sed_cell(i_s, j_s, klo_s + k, ww_comp) = WW(k);
     }
 }
 
@@ -1098,25 +889,12 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         // --- Phase 4 native C++ kernel ---
 
         // box2d for 1D per-column arrays (already defined above)
-        // delqrs1/2/3, delqi: surface precipitation flux accumulators
-        FArrayBox delqrs1_fab(box2d,1, Arena_Used);
-        FArrayBox delqrs2_fab(box2d,1, Arena_Used);
-        FArrayBox delqrs3_fab(box2d,1, Arena_Used);
-        FArrayBox delqi_fab(box2d,1, Arena_Used);
         FArrayBox tstepsnow_fab(box2d,1, Arena_Used);
         FArrayBox tstepgraup_fab(box2d,1, Arena_Used);
-        auto const& delqrs1_arr    = delqrs1_fab.array();
-        auto const& delqrs2_arr    = delqrs2_fab.array();
-        auto const& delqrs3_arr    = delqrs3_fab.array();
-        auto const& delqi_arr      = delqi_fab.array();
         auto const& tstepsnow_arr   = tstepsnow_fab.array();
         auto const& tstepgraup_arr  = tstepgraup_fab.array();
 
         ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-            delqrs1_arr(i,j,k) = Real(0.0);
-            delqrs2_arr(i,j,k) = Real(0.0);
-            delqrs3_arr(i,j,k) = Real(0.0);
-            delqi_arr(i,j,k) = Real(0.0);
             tstepsnow_arr(i,j,k) = Real(0.0);
             tstepgraup_arr(i,j,k) = Real(0.0);
         });
@@ -1125,7 +903,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         FArrayBox cpm_fab(fab_box,1, Arena_Used);     FArrayBox xl_fab(fab_box,1, Arena_Used);
         FArrayBox qsatw_fab(fab_box,1, Arena_Used);   FArrayBox qsati_fab(fab_box,1, Arena_Used);
         FArrayBox rhw_fab(fab_box,1, Arena_Used);     FArrayBox rhi_fab(fab_box,1, Arena_Used);
-        FArrayBox den_tmp_fab(fab_box,1, Arena_Used); FArrayBox delz_tmp_fab(fab_box,1, Arena_Used);
         FArrayBox n0sfac_fab(fab_box,1, Arena_Used);
         FArrayBox qrs_tmp_r_fab(fab_box,1, Arena_Used); FArrayBox qrs_tmp_s_fab(fab_box,1, Arena_Used);
         FArrayBox qrs_tmp_g_fab(fab_box,1, Arena_Used);
@@ -1141,15 +918,10 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         FArrayBox work1_g_fab(fab_box,1, Arena_Used);
         FArrayBox work2_fab(fab_box,1, Arena_Used);     FArrayBox workdiffw_fab(fab_box,1, Arena_Used);
         FArrayBox workdiffi_fab(fab_box,1, Arena_Used);
-        FArrayBox workr_fab(fab_box,1, Arena_Used);     FArrayBox worka_fab(fab_box,1, Arena_Used);
         FArrayBox work1c_fab(fab_box,1, Arena_Used);
-        FArrayBox denqrs1_fab(fab_box,1, Arena_Used);   FArrayBox denqrs2_fab(fab_box,1, Arena_Used);
-        FArrayBox denqrs3_fab(fab_box,1, Arena_Used);   FArrayBox denqci_fab(fab_box,1, Arena_Used);
+        IArrayBox ktop_fab(fab_box2d,2, Arena_Used);   // see ktop_arr
         FArrayBox fall_r_fab(fab_box,1, Arena_Used);    FArrayBox fall_s_fab(fab_box,1, Arena_Used);
         FArrayBox fall_g_fab(fab_box,1, Arena_Used);    FArrayBox fallc_fab(fab_box,1, Arena_Used);
-        FArrayBox qsum_fab(fab_box,1, Arena_Used);
-        FArrayBox nislfv_r_diag_fab(fab_box,6, Arena_Used);
-        FArrayBox nislfv_sg_diag_fab(fab_box,6, Arena_Used);
         FArrayBox sed_cell_scratch_fab(fab_box, WSM6SedCellScratch::NumComps, Arena_Used);
         Box sed_node_box = amrex::surroundingNodes(fab_box, 2);
         FArrayBox sed_node_scratch_fab(sed_node_box, WSM6SedNodeScratch::NumComps, Arena_Used);
@@ -1168,8 +940,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         FArrayBox pgmlt_fab(fab_box,1, Arena_Used); FArrayBox pseml_fab(fab_box,1, Arena_Used);
         FArrayBox pgeml_fab(fab_box,1, Arena_Used); FArrayBox psevp_fab(fab_box,1, Arena_Used);
         FArrayBox pgevp_fab(fab_box,1, Arena_Used);
-        FArrayBox pimlt_fab(fab_box,1, Arena_Used); FArrayBox pihmf_fab(fab_box,1, Arena_Used);
-        FArrayBox pihtf_fab(fab_box,1, Arena_Used); FArrayBox pgfrz_fab(fab_box,1, Arena_Used);
+
 
         auto const& denfac_arr    = denfac_fab.array();
         auto const& xni_arr       = xni_fab.array();
@@ -1179,8 +950,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         auto const& qsati_arr     = qsati_fab.array();
         auto const& rhw_arr       = rhw_fab.array();
         auto const& rhi_arr       = rhi_fab.array();
-        auto const& den_tmp_arr   = den_tmp_fab.array();
-        auto const& delz_tmp_arr  = delz_tmp_fab.array();
         auto const& n0sfac_arr    = n0sfac_fab.array();
         auto const& qrs_tmp_r_arr = qrs_tmp_r_fab.array();
         auto const& qrs_tmp_s_arr = qrs_tmp_s_fab.array();
@@ -1203,30 +972,17 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         auto const& work2_arr     = work2_fab.array();
         auto const& workdiffw_arr = workdiffw_fab.array();
         auto const& workdiffi_arr = workdiffi_fab.array();
-        auto const& workr_arr     = workr_fab.array();
-        auto const& worka_arr     = worka_fab.array();
         auto const& work1c_arr    = work1c_fab.array();
-        auto const& denqrs1_arr   = denqrs1_fab.array();
-        auto const& denqrs2_arr   = denqrs2_fab.array();
-        auto const& denqrs3_arr   = denqrs3_fab.array();
-        auto const& denqci_arr    = denqci_fab.array();
+        // Highest level of each column that holds rain, snow or graupel (0) or cloud ice (1) when
+        // that starts to fall; below klo if there is none
+        auto const& ktop_arr      = ktop_fab.array();
         auto const& fall_r_arr    = fall_r_fab.array();
         auto const& fall_s_arr    = fall_s_fab.array();
         auto const& fall_g_arr    = fall_g_fab.array();
         auto const& fallc_arr     = fallc_fab.array();
-        auto const& qsum_arr      = qsum_fab.array();
-        auto const& nislfv_r_diag_arr = nislfv_r_diag_fab.array();
-        auto const& nislfv_sg_diag_arr = nislfv_sg_diag_fab.array();
         auto const& sed_cell_scratch_arr = sed_cell_scratch_fab.array();
         auto const& sed_node_scratch_arr = sed_node_scratch_fab.array();
 
-        ParallelFor(fab_box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-            work1c_arr(i,j,k) = Real(0.0);
-        });
-        ParallelFor(fab_box, nislfv_r_diag_fab.nComp(), [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) {
-            nislfv_r_diag_arr(i,j,k,n) = Real(0.0);
-            nislfv_sg_diag_arr(i,j,k,n) = Real(0.0);
-        });
         auto const& praut_arr     = praut_fab.array();
         auto const& pracw_arr     = pracw_fab.array();
         auto const& prevp_arr     = prevp_fab.array();
@@ -1254,10 +1010,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         auto const& pgeml_arr     = pgeml_fab.array();
         auto const& psevp_arr     = psevp_fab.array();
         auto const& pgevp_arr     = pgevp_fab.array();
-        auto const& pimlt_arr     = pimlt_fab.array();
-        auto const& pihmf_arr     = pihmf_fab.array();
-        auto const& pihtf_arr     = pihtf_fab.array();
-        auto const& pgfrz_arr     = pgfrz_fab.array();
 
         // Groups A-E: pre-loop setup
         // Clamp negative values (Group A)
@@ -1267,8 +1019,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             qi_arr(i,j,k) = amrex::max(qi_arr(i,j,k), Real(0.0));
             qs_arr(i,j,k) = amrex::max(qs_arr(i,j,k), Real(0.0));
             qg_arr(i,j,k) = amrex::max(qg_arr(i,j,k), Real(0.0));
-            den_tmp_arr(i,j,k)  = den_arr(i,j,k);
-            delz_tmp_arr(i,j,k) = delz_arr(i,j,k);
         });
 
         // Group B: cpm, xl — computed once from initial state [lines 455-460]
@@ -1276,6 +1026,9 @@ WSM6::AdvanceColumns (const Real& dt_advance,
         ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
             cpm_arr(i,j,k) = wsm6_cpmcal(qv_arr(i,j,k), Real(qmin), Real(cpd), Real(cpv));
             xl_arr(i,j,k)  = wsm6_xlcal(t_arr(i,j,k), Real(xlv0), xlv1_loc, Real(t0c));
+            // G1b: denfac = sqrt(den0/den)  [lines 503-515]
+            const Real invden = Real(1.0) / den_arr(i,j,k);
+            denfac_arr(i,j,k) = std::sqrt(invden * Real(den0));
         });
 
         // Outer minor timestep loop (Rule 29)
@@ -1320,11 +1073,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     }
                 });
             }
-            // G1b: denfac = sqrt(den0/den)  [lines 503-515]
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                const Real invden = Real(1.0) / den_arr(i,j,k);
-                denfac_arr(i,j,k) = std::sqrt(invden * Real(den0));
-            });
             // G1c: qsatw, qsati, rhw, rhi  [lines 517-549]
             {
                 const Real ttp  = Real(t0c) + Real(0.01);
@@ -1356,38 +1104,20 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                     rhi_arr(i,j,k)   = amrex::max(qv_arr(i,j,k)/qsi, Real(qmin));
                 });
             }
-            // G2: zero all process rates each sub-step  [lines 555-594]
-            // WSM6-CPP TAG: RATES_ZERO
-            //   legacy_group: G2
-            //   process: Zero all process rates each sub-step
-            //   compare_vars: prevp, psdep, pgdep, praut, psaut, pgaut, pracw, praci, psaci, pracs, pidep, pcond, psmlt, pgmlt, pseml, psevp, fall_r, fall_s, fall_g, fallc
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                prevp_arr(i,j,k) = Real(0.0); psdep_arr(i,j,k) = Real(0.0);
-                pgdep_arr(i,j,k) = Real(0.0); praut_arr(i,j,k) = Real(0.0);
-                psaut_arr(i,j,k) = Real(0.0); pgaut_arr(i,j,k) = Real(0.0);
-                pracw_arr(i,j,k) = Real(0.0); praci_arr(i,j,k) = Real(0.0);
-                piacr_arr(i,j,k) = Real(0.0); psaci_arr(i,j,k) = Real(0.0);
-                psacw_arr(i,j,k) = Real(0.0); pracs_arr(i,j,k) = Real(0.0);
-                psacr_arr(i,j,k) = Real(0.0); pgacw_arr(i,j,k) = Real(0.0);
-                paacw_arr(i,j,k) = Real(0.0); pgaci_arr(i,j,k) = Real(0.0);
-                pgacr_arr(i,j,k) = Real(0.0); pgacs_arr(i,j,k) = Real(0.0);
-                pigen_arr(i,j,k) = Real(0.0); pidep_arr(i,j,k) = Real(0.0);
-                pcond_arr(i,j,k) = Real(0.0); psmlt_arr(i,j,k) = Real(0.0);
-                pgmlt_arr(i,j,k) = Real(0.0); pseml_arr(i,j,k) = Real(0.0);
-                pgeml_arr(i,j,k) = Real(0.0); psevp_arr(i,j,k) = Real(0.0);
-                pgevp_arr(i,j,k) = Real(0.0);
-                fall_r_arr(i,j,k) = Real(0.0); fall_s_arr(i,j,k) = Real(0.0);
-                fall_g_arr(i,j,k) = Real(0.0); fallc_arr(i,j,k) = Real(0.0);
+            // The fall terms are only used at the bottom of the column (G9)
+            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
+                fall_r_arr(i,j,klo) = Real(0.0);
+                fall_s_arr(i,j,klo) = Real(0.0);
+                fall_g_arr(i,j,klo) = Real(0.0);
+                fallc_arr(i,j,klo)  = Real(0.0);
+                ktop_arr(i,j,0,0) = klo - 1;
+                ktop_arr(i,j,0,1) = klo - 1;
             });
 
-            // G3: xni ice crystal number concentration  [lines 598-604]
-            // WSM6-CPP TAG: XNI
-            //   legacy_group: G3
-            //   process: Ice crystal number concentration
-            //   compare_vars: xni, qi, den
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                xni_arr(i,j,k) = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
-            });
+            const auto has_precip = [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qr_arr(i,j,k) != Real(0.0) || qs_arr(i,j,k) != Real(0.0)
+                    || qg_arr(i,j,k) != Real(0.0);
+            };
 
             // G4: pack qrs_tmp, first slope_wsm6 [lines 610-618]
             // WSM6-CPP TAG: SLOPE1
@@ -1413,7 +1143,10 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             const Real pi_wsm6_loc     = m_pi_wsm6;
             const Real n0g_loc         = m_n0g;
 
+            // The sedimentation below does not use the fall speeds of the other cells
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                if (!has_precip(i,j,k)) { return; }
+                Gpu::Atomic::Max(ktop_arr.ptr(i,j,0,0), k);
                 qrs_tmp_r_arr(i,j,k) = qr_arr(i,j,k);
                 qrs_tmp_s_arr(i,j,k) = qs_arr(i,j,k);
                 qrs_tmp_g_arr(i,j,k) = qg_arr(i,j,k);
@@ -1447,150 +1180,96 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 n0sfac_arr(i,j,k) = dummy_n0sfac;
             });
             // G5a-G5e: sedimentation setup, nislfv calls, and flux updates
-            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
-                const int km_local = khi - klo + 1;
+            BL_PROFILE_VAR("WSM6::sedimentation", prof_sed);
+            // A column with no rain, snow or graupel is left as it is: its fall terms were
+            // zeroed above and nothing crosses its faces.
+            ParallelForActiveColumns(box2d,
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return ktop_arr(i,j,0,0) >= klo; },
+            [=] AMREX_GPU_DEVICE (int i, int j, int) {
+                const int km = sedimentation_num_levels(klo, khi, ktop_arr(i,j,0,0));
 
                 constexpr Real qsum_min = Real(1.0e-15);
-                auto den_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::den);
-                };
-                auto denfac_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::denfac);
-                };
-                auto t_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::tk);
-                };
-                auto dz_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::dz);
-                };
-                auto workr_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::workr_col);
-                };
-                auto worka_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::worka_col);
-                };
-                auto denqrs1_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::denqrs1_col);
-                };
-                auto denqrs2_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::denqrs2_col);
-                };
-                auto denqrs3_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::denqrs3_col);
-                };
-                auto qsum_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::qsum_col);
-                };
                 Real delqrs1_col = Real(0.0);
                 Real delqrs2_col = Real(0.0);
                 Real delqrs3_col = Real(0.0);
 
                 // G5a: pack sedimentation work arrays
-                for (int k = klo; k <= khi; ++k) {
-                    const int kk = k - klo;
-                    den_col(kk)    = den_arr(i,j,k);
-                    denfac_col(kk) = denfac_arr(i,j,k);
-                    t_col(kk)      = t_arr(i,j,k);
-                    dz_col(kk)     = delz_tmp_arr(i,j,k);
-                    workr_col(kk)  = work1_r_arr(i,j,k);
-                    qsum_col(kk)   = amrex::max(qs_arr(i,j,k) + qg_arr(i,j,k), qsum_min);
-                    if (qsum_col(kk) > qsum_min) {
-                        worka_col(kk) = (work1_s_arr(i,j,k) * qs_arr(i,j,k)
-                                       + work1_g_arr(i,j,k) * qg_arr(i,j,k))
-                                      / qsum_col(kk);
-                    } else {
-                        worka_col(kk) = Real(0.0);
-                    }
-                    denqrs1_col(kk) = den_col(kk) * qr_arr(i,j,k);
-                    denqrs2_col(kk) = den_col(kk) * qs_arr(i,j,k);
-                    denqrs3_col(kk) = den_col(kk) * qg_arr(i,j,k);
-                    if (qr_arr(i,j,k) <= Real(0.0)) {
-                        workr_col(kk) = Real(0.0);
-                    }
+                sed_node_scratch_arr(i,j,klo,WSM6SedNodeScratch::zi) = Real(0.0);
+                Real zi = Real(0.0);
+                for (int k = klo; k < klo + km; ++k) {
+                    const Real den = den_arr(i,j,k);
+                    const Real qr = qr_arr(i,j,k);
+                    const Real qs = qs_arr(i,j,k);
+                    const Real qg = qg_arr(i,j,k);
+                    const Real qsum = amrex::max(qs + qg, qsum_min);
+                    sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::w) =
+                        (qr > Real(0.0)) ? work1_r_arr(i,j,k) : Real(0.0);
+                    sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::w_sg) = (qsum > qsum_min)
+                        ? (work1_s_arr(i,j,k) * qs + work1_g_arr(i,j,k) * qg) / qsum
+                        : Real(0.0);
+                    sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::rq)   = den * qr;
+                    sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::rq_s) = den * qs;
+                    sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::rq_g) = den * qg;
+                    zi = zi + delz_arr(i,j,k);
+                    sed_node_scratch_arr(i,j,k+1,WSM6SedNodeScratch::zi) = zi;
                 }
-
-                // The face fluxes are what the cells above each face lose: add the
-                // top-down sums of rho*q*dz now, and subtract them after G5d.
-                sedimentation_add_column_sums(sed_arr, WSM6Sed::qr, i, j, klo, khi, Real(1.0),
-                    [&](int k) { return den_arr(i,j,k) * qr_arr(i,j,k) * delz_arr(i,j,k); });
-                sedimentation_add_column_sums(sed_arr, WSM6Sed::qs, i, j, klo, khi, Real(1.0),
-                    [&](int k) { return den_arr(i,j,k) * qs_arr(i,j,k) * delz_arr(i,j,k); });
-                sedimentation_add_column_sums(sed_arr, WSM6Sed::qg, i, j, klo, khi, Real(1.0),
-                    [&](int k) { return den_arr(i,j,k) * qg_arr(i,j,k) * delz_arr(i,j,k); });
 
                 // G5b: rain sedimentation
                 wsm6_nislfv_rain_plm_scratch(
-                    km_local,
-                    WSM6SedCellScratch::workr_col,
-                    WSM6SedCellScratch::denqrs1_col,
+                    km,
+                    WSM6SedCellScratch::w,
+                    WSM6SedCellScratch::rq,
                     &delqrs1_col, dtcld, 1,
-                    sed_cell_scratch_arr, sed_node_scratch_arr, i, j, klo);
-                // Strict Rule 30 snapshot: immediately after G5b
-                for (int k = klo; k <= khi; ++k) {
-                    const int kk = k - klo;
-                    nislfv_r_diag_arr(i,j,k,0) = amrex::max(denqrs1_col(kk) / den_col(kk), Real(0.0));
-                    nislfv_r_diag_arr(i,j,k,1) = denqrs1_col(kk) * workr_col(kk) / delz_arr(i,j,k);
-                    nislfv_r_diag_arr(i,j,k,2) = workr_col(kk);
-                    nislfv_r_diag_arr(i,j,k,3) = denqrs1_col(kk);
-                    nislfv_r_diag_arr(i,j,k,4) = den_col(kk);
-                    nislfv_r_diag_arr(i,j,k,5) = denfac_col(kk);
-                }
+                    delz_arr, den_arr, denfac_arr,
+                    sed_cell_scratch_arr, sed_node_scratch_arr, i, j, klo, pvtr);
 
                 // G5c: snow + graupel sedimentation
                 wsm6_nislfv_rain_plm6_scratch(
-                    km_local,
-                    WSM6SedCellScratch::worka_col,
-                    WSM6SedCellScratch::denqrs2_col,
-                    WSM6SedCellScratch::denqrs3_col,
+                    km,
+                    WSM6SedCellScratch::w_sg,
+                    WSM6SedCellScratch::rq_s,
+                    WSM6SedCellScratch::rq_g,
                     &delqrs2_col, &delqrs3_col, dtcld, 1,
-                    sed_cell_scratch_arr, sed_node_scratch_arr, i, j, klo);
-                // Strict Rule 30 snapshot: immediately after G5c
-                for (int k = klo; k <= khi; ++k) {
-                    const int kk = k - klo;
-                    nislfv_sg_diag_arr(i,j,k,0) = amrex::max(denqrs2_col(kk) / den_col(kk), Real(0.0));
-                    nislfv_sg_diag_arr(i,j,k,1) = amrex::max(denqrs3_col(kk) / den_col(kk), Real(0.0));
-                    nislfv_sg_diag_arr(i,j,k,2) = denqrs2_col(kk) * worka_col(kk) / delz_arr(i,j,k);
-                    nislfv_sg_diag_arr(i,j,k,3) = denqrs3_col(kk) * worka_col(kk) / delz_arr(i,j,k);
-                    nislfv_sg_diag_arr(i,j,k,4) = denqrs2_col(kk);
-                    nislfv_sg_diag_arr(i,j,k,5) = denqrs3_col(kk);
-                }
+                    delz_arr, den_arr, denfac_arr, t_arr,
+                    sed_cell_scratch_arr, sed_node_scratch_arr, i, j, klo, pvts, pvtg,
+                    bvtg_loc, pidn0g_loc, rslopegmax_loc, rslopegbmax_loc,
+                    rslopeg2max_loc, rslopeg3max_loc);
 
-                // G5d: update species and fall speeds
-                for (int k = klo; k <= khi; ++k) {
-                    const int kk = k - klo;
-                    qsum_arr(i,j,k) = qsum_col(kk);
-                    workr_arr(i,j,k) = workr_col(kk);
-                    worka_arr(i,j,k) = worka_col(kk);
-                    denqrs1_arr(i,j,k) = denqrs1_col(kk);
-                    denqrs2_arr(i,j,k) = denqrs2_col(kk);
-                    denqrs3_arr(i,j,k) = denqrs3_col(kk);
-                    qr_arr(i,j,k) = amrex::max(denqrs1_col(kk) / den_col(kk), Real(0.0));
-                    qs_arr(i,j,k) = amrex::max(denqrs2_col(kk) / den_col(kk), Real(0.0));
-                    qg_arr(i,j,k) = amrex::max(denqrs3_col(kk) / den_col(kk), Real(0.0));
-                    fall_r_arr(i,j,k) = denqrs1_col(kk) * workr_col(kk) / delz_arr(i,j,k);
-                    fall_s_arr(i,j,k) = denqrs2_col(kk) * worka_col(kk) / delz_arr(i,j,k);
-                    fall_g_arr(i,j,k) = denqrs3_col(kk) * worka_col(kk) / delz_arr(i,j,k);
+                // G5d: update species. The face fluxes are what the cells above each face lose:
+                // the top-down sums of rho*q*dz before, minus those after.
+                Real qr_before = Real(0.0), qs_before = Real(0.0), qg_before = Real(0.0);
+                Real qr_after  = Real(0.0), qs_after  = Real(0.0), qg_after  = Real(0.0);
+                for (int k = klo + km - 1; k >= klo; --k) {
+                    const Real den = den_arr(i,j,k);
+                    const Real dz  = delz_arr(i,j,k);
+                    const Real qr = amrex::max(sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::rq)   / den, Real(0.0));
+                    const Real qs = amrex::max(sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::rq_s) / den, Real(0.0));
+                    const Real qg = amrex::max(sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::rq_g) / den, Real(0.0));
+                    sedimentation_add_level(sed_arr, WSM6Sed::qr, i, j, k,
+                                            den * qr_arr(i,j,k) * dz, den * qr * dz, qr_before, qr_after);
+                    sedimentation_add_level(sed_arr, WSM6Sed::qs, i, j, k,
+                                            den * qs_arr(i,j,k) * dz, den * qs * dz, qs_before, qs_after);
+                    sedimentation_add_level(sed_arr, WSM6Sed::qg, i, j, k,
+                                            den * qg_arr(i,j,k) * dz, den * qg * dz, qg_before, qg_after);
+                    qr_arr(i,j,k) = qr;
+                    qs_arr(i,j,k) = qs;
+                    qg_arr(i,j,k) = qg;
                 }
-
-                sedimentation_add_column_sums(sed_arr, WSM6Sed::qr, i, j, klo, khi, Real(-1.0),
-                    [&](int k) { return den_arr(i,j,k) * qr_arr(i,j,k) * delz_arr(i,j,k); });
-                sedimentation_add_column_sums(sed_arr, WSM6Sed::qs, i, j, klo, khi, Real(-1.0),
-                    [&](int k) { return den_arr(i,j,k) * qs_arr(i,j,k) * delz_arr(i,j,k); });
-                sedimentation_add_column_sums(sed_arr, WSM6Sed::qg, i, j, klo, khi, Real(-1.0),
-                    [&](int k) { return den_arr(i,j,k) * qg_arr(i,j,k) * delz_arr(i,j,k); });
 
                 // G5e: slab fall fluxes at the lower boundary
-                delqrs1_arr(i,j,0) = delqrs1_col / delz_arr(i,j,klo) / dtcld;
-                delqrs2_arr(i,j,0) = delqrs2_col / delz_arr(i,j,klo) / dtcld;
-                delqrs3_arr(i,j,0) = delqrs3_col / delz_arr(i,j,klo) / dtcld;
-                fall_r_arr(i,j,klo) = delqrs1_arr(i,j,0);
-                fall_s_arr(i,j,klo) = delqrs2_arr(i,j,0);
-                fall_g_arr(i,j,klo) = delqrs3_arr(i,j,0);
+                fall_r_arr(i,j,klo) = delqrs1_col / delz_arr(i,j,klo) / dtcld;
+                fall_s_arr(i,j,klo) = delqrs2_col / delz_arr(i,j,klo) / dtcld;
+                fall_g_arr(i,j,klo) = delqrs3_col / delz_arr(i,j,klo) / dtcld;
             });
+            BL_PROFILE_VAR_STOP(prof_sed);
+
+            // Sedimentation has moved the precipitation, so make a new list
+            ActiveCells precip_cells;
+            precip_cells.find(box, has_precip);
 
             // G6: repack qrs_tmp, second slope_wsm6 [lines 655-663]
             // slope params updated after sedimentation moved mass
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            precip_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 qrs_tmp_r_arr(i,j,k) = qr_arr(i,j,k);
                 qrs_tmp_s_arr(i,j,k) = qs_arr(i,j,k);
                 qrs_tmp_g_arr(i,j,k) = qg_arr(i,j,k);
@@ -1624,7 +1303,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             });
 
             // G7: melting (T>T0 only) [lines 665-704]
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            precip_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 n0sfac_arr(i,j,k) = amrex::max(
                     amrex::min(std::exp(Real(alpha_wsm6) * supcol),
@@ -1679,76 +1358,59 @@ WSM6::AdvanceColumns (const Real& dt_advance,
 
             // G8: cloud ice sedimentation/fallout [lines 708-735]
             ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                if (qi_arr(i,j,k) <= Real(0.0)) {
-                    work1c_arr(i,j,k) = Real(0.0);
-                } else {
-                    const Real xni = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
-                    const Real xmi = den_arr(i,j,k) * qi_arr(i,j,k) / xni;
-                    const Real diameter = amrex::max(
-                        amrex::min(Real(dicon) * std::sqrt(xmi), Real(dimax)),
-                        Real(1.0e-25));
-                    work1c_arr(i,j,k) = Real(1.49e4) *
-                        std::exp(std::log(diameter) * Real(1.31));
-                }
-                denqci_arr(i,j,k) = den_arr(i,j,k) * qi_arr(i,j,k);
+                if (qi_arr(i,j,k) == Real(0.0)) { return; }
+                Gpu::Atomic::Max(ktop_arr.ptr(i,j,0,1), k);
+                if (qi_arr(i,j,k) < Real(0.0)) { return; }
+                const Real xni = wsm_ice_number(qi_arr(i,j,k), den_arr(i,j,k), Real(qmin));
+                const Real xmi = den_arr(i,j,k) * qi_arr(i,j,k) / xni;
+                const Real diameter = amrex::max(
+                    amrex::min(Real(dicon) * std::sqrt(xmi), Real(dimax)),
+                    Real(1.0e-25));
+                work1c_arr(i,j,k) = Real(1.49e4) *
+                    std::exp(std::log(diameter) * Real(1.31));
             });
 
-            ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
-                const int km_local = khi - klo + 1;
-                auto den_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::den);
-                };
-                auto denfac_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::denfac);
-                };
-                auto t_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::tk);
-                };
-                auto dz_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::dz);
-                };
-                auto work1c_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::work1c_col);
-                };
-                auto denqci_col = [&](int k) -> amrex::Real& {
-                    return sed_cell_scratch_arr(i, j, klo + k, WSM6SedCellScratch::denqci_col);
-                };
+            BL_PROFILE_VAR("WSM6::ice_sedimentation", prof_ice_sed);
+            // As above, a column with no cloud ice is left as it is
+            ParallelForActiveColumns(box2d,
+            [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return ktop_arr(i,j,0,1) >= klo; },
+            [=] AMREX_GPU_DEVICE (int i, int j, int) {
+                const int km = sedimentation_num_levels(klo, khi, ktop_arr(i,j,0,1));
                 Real delqi_col = Real(0.0);
 
-                for (int k = klo; k <= khi; ++k) {
-                    const int kk = k - klo;
-                    den_col(kk)    = den_arr(i,j,k);
-                    denfac_col(kk) = denfac_arr(i,j,k);
-                    t_col(kk)      = t_arr(i,j,k);
-                    dz_col(kk)     = delz_tmp_arr(i,j,k);
-                    work1c_col(kk) = work1c_arr(i,j,k);
-                    denqci_col(kk) = denqci_arr(i,j,k);
+                sed_node_scratch_arr(i,j,klo,WSM6SedNodeScratch::zi) = Real(0.0);
+                Real zi = Real(0.0);
+                for (int k = klo; k < klo + km; ++k) {
+                    sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::w) =
+                        (qi_arr(i,j,k) > Real(0.0)) ? work1c_arr(i,j,k) : Real(0.0);
+                    sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::rq) = den_arr(i,j,k) * qi_arr(i,j,k);
+                    zi = zi + delz_arr(i,j,k);
+                    sed_node_scratch_arr(i,j,k+1,WSM6SedNodeScratch::zi) = zi;
                 }
-
-                // Face fluxes, as for G5: the top-down sums before, minus those after
-                sedimentation_add_column_sums(sed_arr, WSM6Sed::qi, i, j, klo, khi, Real(1.0),
-                    [&](int k) { return den_arr(i,j,k) * qi_arr(i,j,k) * delz_arr(i,j,k); });
 
                 wsm6_nislfv_rain_plm_scratch(
-                    km_local,
-                    WSM6SedCellScratch::work1c_col,
-                    WSM6SedCellScratch::denqci_col,
+                    km,
+                    WSM6SedCellScratch::w,
+                    WSM6SedCellScratch::rq,
                     &delqi_col, dtcld, 0,
-                    sed_cell_scratch_arr, sed_node_scratch_arr, i, j, klo);
+                    delz_arr, den_arr, denfac_arr,
+                    sed_cell_scratch_arr, sed_node_scratch_arr, i, j, klo, pvtr);
 
-                for (int k = klo; k <= khi; ++k) {
-                    const int kk = k - klo;
-                    work1c_arr(i,j,k) = work1c_col(kk);
-                    denqci_arr(i,j,k) = denqci_col(kk);
-                    qi_arr(i,j,k) = amrex::max(
-                        denqci_col(kk) / den_col(kk), Real(0.0));
+                // Update cloud ice, and the face fluxes as for G5d
+                Real qi_before = Real(0.0);
+                Real qi_after  = Real(0.0);
+                for (int k = klo + km - 1; k >= klo; --k) {
+                    const Real den = den_arr(i,j,k);
+                    const Real dz  = delz_arr(i,j,k);
+                    const Real qi = amrex::max(sed_cell_scratch_arr(i,j,k,WSM6SedCellScratch::rq) / den, Real(0.0));
+                    sedimentation_add_level(sed_arr, WSM6Sed::qi, i, j, k,
+                                            den * qi_arr(i,j,k) * dz, den * qi * dz, qi_before, qi_after);
+                    qi_arr(i,j,k) = qi;
                 }
-                sedimentation_add_column_sums(sed_arr, WSM6Sed::qi, i, j, klo, khi, Real(-1.0),
-                    [&](int k) { return den_arr(i,j,k) * qi_arr(i,j,k) * delz_arr(i,j,k); });
 
-                delqi_arr(i,j,0) = delqi_col / delz_arr(i,j,klo) / dtcld;
-                fallc_arr(i,j,klo) = delqi_arr(i,j,0);
+                fallc_arr(i,j,klo) = delqi_col / delz_arr(i,j,klo) / dtcld;
             });
+            BL_PROFILE_VAR_STOP(prof_ice_sed);
 
             // G9: surface precipitation accumulation [lines 741-770]
             ParallelFor(box2d, [=] AMREX_GPU_DEVICE (int i, int j, int) {
@@ -1782,6 +1444,39 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 }
             });
 
+            // From here to G15, a cell does nothing unless it has condensate or can form ice from
+            // vapor (pigen): every rate is zero, and qsatw stays as G1c left it.
+            BL_PROFILE_VAR("WSM6::process_rates", prof_rates);
+            ActiveCells cells;
+            cells.find(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qc_arr(i,j,k) != Real(0.0) || qi_arr(i,j,k) != Real(0.0)
+                    || has_precip(i,j,k)
+                    || (t_arr(i,j,k) < Real(t0c)
+                        && amrex::max(qv_arr(i,j,k), Real(qmin)) > qsati_arr(i,j,k));
+            });
+
+            // G2: zero all process rates each sub-step  [lines 555-594]
+            // WSM6-CPP TAG: RATES_ZERO
+            //   legacy_group: G2
+            //   process: Zero all process rates each sub-step
+            //   compare_vars: prevp, psdep, pgdep, praut, psaut, pgaut, pracw, praci, psaci, pracs, pidep, pcond, pseml, psevp
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                prevp_arr(i,j,k) = Real(0.0); psdep_arr(i,j,k) = Real(0.0);
+                pgdep_arr(i,j,k) = Real(0.0); praut_arr(i,j,k) = Real(0.0);
+                psaut_arr(i,j,k) = Real(0.0); pgaut_arr(i,j,k) = Real(0.0);
+                pracw_arr(i,j,k) = Real(0.0); praci_arr(i,j,k) = Real(0.0);
+                piacr_arr(i,j,k) = Real(0.0); psaci_arr(i,j,k) = Real(0.0);
+                psacw_arr(i,j,k) = Real(0.0); pracs_arr(i,j,k) = Real(0.0);
+                psacr_arr(i,j,k) = Real(0.0); pgacw_arr(i,j,k) = Real(0.0);
+                paacw_arr(i,j,k) = Real(0.0); pgaci_arr(i,j,k) = Real(0.0);
+                pgacr_arr(i,j,k) = Real(0.0); pgacs_arr(i,j,k) = Real(0.0);
+                pigen_arr(i,j,k) = Real(0.0); pidep_arr(i,j,k) = Real(0.0);
+                pcond_arr(i,j,k) = Real(0.0);
+                pseml_arr(i,j,k) = Real(0.0);
+                pgeml_arr(i,j,k) = Real(0.0); psevp_arr(i,j,k) = Real(0.0);
+                pgevp_arr(i,j,k) = Real(0.0);
+            });
+
             constexpr Real pi = Real(3.141592653589793238462643383279502884);
 
             // G10: instantaneous phase changes [lines 774-830]
@@ -1789,25 +1484,19 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G10
             //   process: Instantaneous phase changes
             //   compare_vars: t, q, qci, qrs
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 const Real xlf = (supcol < Real(0.0))
                     ? Real(xlf0)
                     : Real(xls) - xl_arr(i,j,k);
-                pimlt_arr(i,j,k) = Real(0.0);
-                pihmf_arr(i,j,k) = Real(0.0);
-                pihtf_arr(i,j,k) = Real(0.0);
-                pgfrz_arr(i,j,k) = Real(0.0);
 
                 if (supcol < Real(0.0) && qi_arr(i,j,k) > Real(0.0)) {
-                    pimlt_arr(i,j,k) = qi_arr(i,j,k);
                     qc_arr(i,j,k) = qc_arr(i,j,k) + qi_arr(i,j,k);
                     t_arr(i,j,k) = t_arr(i,j,k) - xlf / cpm_arr(i,j,k) * qi_arr(i,j,k);
                     qi_arr(i,j,k) = Real(0.0);
                 }
 
                 if (supcol > Real(40.0) && qc_arr(i,j,k) > Real(0.0)) {
-                    pihmf_arr(i,j,k) = qc_arr(i,j,k);
                     qi_arr(i,j,k) = qi_arr(i,j,k) + qc_arr(i,j,k);
                     t_arr(i,j,k) = t_arr(i,j,k) + xlf / cpm_arr(i,j,k) * qc_arr(i,j,k);
                     qc_arr(i,j,k) = Real(0.0);
@@ -1821,7 +1510,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                         den_arr(i,j,k) / Real(denr) / Real(WSM6::xncr) *
                         qc_arr(i,j,k) * qc_arr(i,j,k) * dtcld,
                         qc_arr(i,j,k));
-                    pihtf_arr(i,j,k) = pfrzdtc;
                     qi_arr(i,j,k) = qi_arr(i,j,k) + pfrzdtc;
                     t_arr(i,j,k) = t_arr(i,j,k) + xlf / cpm_arr(i,j,k) * pfrzdtc;
                     qc_arr(i,j,k) = qc_arr(i,j,k) - pfrzdtc;
@@ -1837,7 +1525,6 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                         (std::exp(Real(pfrz2) * supcolt) - Real(1.0)) *
                         temp * dtcld,
                         qr_arr(i,j,k));
-                    pgfrz_arr(i,j,k) = pfrzdtr;
                     qg_arr(i,j,k) = qg_arr(i,j,k) + pfrzdtr;
                     t_arr(i,j,k) = t_arr(i,j,k) + xlf / cpm_arr(i,j,k) * pfrzdtr;
                     qr_arr(i,j,k) = qr_arr(i,j,k) - pfrzdtr;
@@ -1848,7 +1535,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G11
             //   process: Third slope calculation
             //   compare_vars: rslope, rslope2, rslope3, rslopeb, falk, fall, work1
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 qrs_tmp_r_arr(i,j,k) = qr_arr(i,j,k);
                 qrs_tmp_s_arr(i,j,k) = qs_arr(i,j,k);
                 qrs_tmp_g_arr(i,j,k) = qg_arr(i,j,k);
@@ -1886,7 +1573,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G12
             //   process: Prepare diffusion/work terms
             //   compare_vars: workdiffw, workdiffi, work2
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 workdiffw_arr(i,j,k) = wsm6_diffac(
                     xl_arr(i,j,k), p_arr(i,j,k), t_arr(i,j,k),
                     den_arr(i,j,k), qsatw_arr(i,j,k), Real(rv));
@@ -1902,7 +1589,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 const Real dtcld_l = dtcld;
                 const Real qmin_l  = Real(qmin);
                 const Real qcrmin_l= Real(qcrmin);
-                ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     Real supsat = amrex::max(qv_arr(i,j,k), qmin_l)
                                 - qsatw_arr(i,j,k);
                     Real satdt  = supsat / dtcld_l;
@@ -1940,7 +1627,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             }
             // G13b: cold-rain, mixed-phase, and ice deposition/nucleation
             // [lines 904-1062, 1075-1192]
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real supcol = Real(t0c) - t_arr(i,j,k);
                 n0sfac_arr(i,j,k) = amrex::max(
                     amrex::min(std::exp(Real(alpha_wsm6) * supcol),
@@ -1969,9 +1656,8 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                                 * denfac_arr(i,j,k);
 
                 // Recompute qsum from the current qs/qg (they have changed since
-                // qsum_arr was set in G5a) -- mirrors ERF_module_mp_wsm6.F90 l.1008
+                // qsum was set in G5a) -- mirrors ERF_module_mp_wsm6.F90 l.1008
                 const Real qsum = amrex::max(qs_arr(i,j,k) + qg_arr(i,j,k), Real(1.0e-15));
-                qsum_arr(i,j,k) = qsum;
                 const Real vt2ave = (qsum > Real(1.0e-15))
                     ? (vt2s * qs_arr(i,j,k) + vt2g * qg_arr(i,j,k)) / qsum
                     : Real(0.0);
@@ -2333,7 +2019,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G14
             //   process: Mass conservation and state update
             //   compare_vars: t, q, qci, qrs, qv
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real qmin_l  = Real(qmin);
                 const Real qcrmin_l= Real(qcrmin);
                 const Real t0c_l   = Real(t0c);
@@ -2564,7 +2250,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G15
             //   process: Second saturation mixing ratio computation
             //   compare_vars: qs, qvs, den, denfac, t, p
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 const Real ttp   = Real(t0c) + Real(0.01);
                 const Real dldt  = Real(cpv) - Real(cliq);
                 const Real xa    = -dldt / Real(rv);
@@ -2579,13 +2265,23 @@ WSM6::AdvanceColumns (const Real& dt_advance,
                 qsatw_arr(i,j,k) = Real(ep2) * qsw / (p_arr(i,j,k) - qsw);
                 qsatw_arr(i,j,k) = amrex::max(qsatw_arr(i,j,k), Real(qmin));
             });
+            BL_PROFILE_VAR_STOP(prof_rates);
+
+            // The rest does nothing in a cell with no cloud that is not supersaturated
+            const bool do_cond = m_do_cond;
+            ActiveCells cond_cells;
+            cond_cells.find(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool {
+                return qc_arr(i,j,k) != Real(0.0) || qi_arr(i,j,k) != Real(0.0)
+                    || (do_cond && amrex::max(qv_arr(i,j,k), Real(qmin)) > qsatw_arr(i,j,k));
+            });
+
             // G16: pcond condensational/evaporational update [lines 1427-1437]
             // WSM6-CPP TAG: PCOND
             //   legacy_group: G16
             //   process: Condensation/evaporation update
             //   compare_vars: pcond, t, qv, qc, qsat
-            if (m_do_cond) {
-                ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            if (do_cond) {
+                cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                     const Real workcond = wsm6_conden(
                         t_arr(i,j,k), qv_arr(i,j,k), qsatw_arr(i,j,k),
                         xl_arr(i,j,k), cpm_arr(i,j,k), Real(qmin), Real(rv));
@@ -2612,7 +2308,7 @@ WSM6::AdvanceColumns (const Real& dt_advance,
             //   legacy_group: G17
             //   process: Padding/clipping for small values
             //   compare_vars: qv, qc, qr, qi, qs, qg
-            ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            cond_cells.ParallelFor([=] AMREX_GPU_DEVICE (int i, int j, int k) {
                 if (qc_arr(i,j,k) <= Real(qmin)) qc_arr(i,j,k) = Real(0.0);
                 if (qi_arr(i,j,k) <= Real(qmin)) qi_arr(i,j,k) = Real(0.0);
             });

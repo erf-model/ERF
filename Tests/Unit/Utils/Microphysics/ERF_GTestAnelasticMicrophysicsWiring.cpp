@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include "ERF_Constants.H"
 #include <memory>
 
@@ -451,9 +453,9 @@ TEST(AnelasticMicrophysicsWiring, WDM6CopyInUsesReferencePressure)
                 scaled_tol(rho_theta_before, rho_theta_before, Real(1.0e-11)));
 }
 
-// Motivation: WSM6's compressible copy-out must retain the historical RdoCp
-// exponent, while anelastic copy-out must use the configured SolverChoice
-// exponent with the held reference pressure.
+// Motivation: WSM6 converts temperature back to theta at the held pressure in both
+// modes. Compressible runs use the RdoCp exponent; anelastic runs use the
+// configured SolverChoice exponent with the reference pressure.
 TEST(AnelasticMicrophysicsWiring, WSM6CustomCpKeepsModeSpecificExponent)
 {
     constexpr Real custom_cp = Real(900.0);
@@ -475,19 +477,24 @@ TEST(AnelasticMicrophysicsWiring, WSM6CustomCpKeepsModeSpecificExponent)
         wsm6.Copy_Micro_to_State(input.states);
         amrex::Gpu::streamSynchronize();
 
+        // The compressible round trip rho*theta -> (T, p) -> rho*theta takes two
+        // pow() calls (argument error amplified by at most 1/(1 - R_d/c_p) ~ 1.4)
+        // and a handful of products and quotients: about 8 roundings, so allow
+        // 16 eps relative. In double this stays below 1e-11; in float the
+        // round trip lands one ulp (3e-5 at 258) from the input.
+        const Real round_trip_tol = std::max(
+            Real(1.0e-11), Real(16.0) * std::numeric_limits<Real>::epsilon());
         EXPECT_NEAR(input.states.min(RhoTheta_comp), Real(0.90) * Real(287.0),
-                    scaled_tol(Real(0.90) * Real(287.0), Real(1.0), Real(1.0e-11)));
+                    scaled_tol(Real(0.90) * Real(287.0), Real(1.0), round_trip_tol));
         EXPECT_NEAR(input.states.max(RhoTheta_comp), Real(1.10) * Real(303.0),
-                    scaled_tol(Real(1.10) * Real(303.0), Real(1.0), Real(1.0e-11)));
+                    scaled_tol(Real(1.10) * Real(303.0), Real(1.0), round_trip_tol));
 
         const Real temperature = Real(279.0);
         const Real pressure = Real(87000.0);
-        const Real expected = getThgivenRandT(
-            Real(1.0), temperature, RdoCp, Real(0.004));
-        const Real configured = getThgivenRandT(
-            Real(1.0), temperature, sc.rdOcp, Real(0.004));
+        const Real expected = getThgivenTandP(temperature, pressure, RdoCp);
+        const Real configured = getThgivenTandP(temperature, pressure, sc.rdOcp);
         const Real actual = wsm6_theta_from_temperature_and_pressure(
-            Real(1.0), temperature, pressure, Real(0.004), sc.rdOcp, false);
+            temperature, pressure, sc.rdOcp, false);
         EXPECT_NEAR(actual, expected, scaled_tol(actual, expected, Real(1.0e-12)));
         EXPECT_GT(std::abs(expected - configured), Real(1.0e-2));
     }
@@ -518,7 +525,7 @@ TEST(AnelasticMicrophysicsWiring, WSM6CustomCpKeepsModeSpecificExponent)
         const Real pressure = Real(87000.0);
         const Real expected = getThgivenTandP(temperature, pressure, sc.rdOcp);
         const Real actual = wsm6_theta_from_temperature_and_pressure(
-            Real(1.0), temperature, pressure, Real(0.004), sc.rdOcp, true);
+            temperature, pressure, sc.rdOcp, true);
         EXPECT_NEAR(actual, expected, scaled_tol(actual, expected, Real(1.0e-12)));
     }
 }

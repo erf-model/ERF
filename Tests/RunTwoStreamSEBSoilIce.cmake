@@ -23,6 +23,9 @@
 #                10b and cools T_s and T_deep;
 #   snow_off, snow_freeze   the cold_off and freeze legs under 5 kg/m^2 of snow: the rates
 #                carry the snow-free fraction (Eq. 8, with the snow layer's p_ng);
+#   snow_melt_off, snow_melt   the warm_off and melt legs under 1 kg/m^2 of snow, which melts
+#                out in the first step: the soil ice of that step takes the snow-free
+#                fraction of the snow at its start (erf-model/ERF#5636);
 #   snow_heat_off, snow_heat_freeze   the snow legs with erf.radiation.seb_snow_ageing_enable:
 #                the surface layer takes its latent heat, and its rate, with the heat
 #                capacity of the surface with snow (Eq. 1; Douville et al. 1995, Eq. 16),
@@ -81,6 +84,8 @@ set(W_FC 0.329)
 set(C3_M 1.0)
 set(SWE0 5.0)
 set(W_CRN 10.0)
+# The thin pack of the snow_melt legs: on the warm ground it melts out in the first step.
+set(SWE_MELT 1.0)
 # The snow of the snow_heat legs: its density at the start and the snow water equivalent
 # W_1 of the thermal fraction p_nc (Douville et al. 1995, Eqs. 13 and 17).
 set(RHO_N0 100.0)
@@ -244,6 +249,18 @@ run_in(snow_heat_restart restart.log FALSE "${INPUT}" ${STEPS}
 same_last_plotfile(snow_heat_freeze snow_heat_restart
                    "${WORKING_DIRECTORY}/snow_heat_restart/fcompare.log")
 
+# The warm, icy soil under a thin pack that melts out in the first step: the soil ice of
+# that step takes its snow-free fraction from the snow at the start of the step.
+set(snow_melt erf.radiation.seb_snow_enable=true
+              erf.radiation.seb_snow_initial_swe_kg_m2=${SWE_MELT}
+              erf.radiation.seb_snow_critical_swe_kg_m2=${W_CRN})
+run_in(snow_melt_off simulation.log TRUE "${off_deck}" ${STEPS}
+       "erf.plot2d_vars_1=${off_vars} ${snow_vars}" ${warm} ${snow_melt})
+run_in(snow_melt simulation.log TRUE "${INPUT}" ${STEPS}
+       "erf.plot2d_vars_1=${off_vars} ${ice_vars} ${snow_vars}" ${warm}
+       erf.radiation.seb_soil_ice_sfc_default=${MELT_ICE_SFC}
+       erf.radiation.seb_soil_ice_deep_default=${MELT_ICE_DEEP} ${snow_melt})
+
 # The cold soil under a canopy: grassland (Noah-MP MODIS category 10) on a sandy loam, with
 # the inputs a vegetation type needs. The soil type sets the porosity.
 set(veg erf.radiation.seb_vegetation_type=10 erf.radiation.seb_soil_type=3
@@ -264,7 +281,7 @@ execute_process(
             --steps ${STEPS} --dt ${DT} --w-sat ${W_SAT} --c-s ${C_S} --d-s ${D_S} --d-2 ${D_2}
             --tau ${TAU} --limit-ice-deep ${LIMIT_ICE_DEEP}
             --melt-ice-sfc ${MELT_ICE_SFC} --melt-ice-deep ${MELT_ICE_DEEP}
-            --swe0 ${SWE0} --w-crn ${W_CRN} --rho-n0 ${RHO_N0} --w-1 ${W_1} --lai ${LAI}
+            --swe0 ${SWE0} --swe-melt ${SWE_MELT} --w-crn ${W_CRN} --rho-n0 ${RHO_N0} --w-1 ${W_1} --lai ${LAI}
             --veg-w-sat ${VEG_W_SAT} --veg-w-fc ${VEG_W_FC} --veg-w-wilt ${VEG_W_WILT}
             --veg-ice-sfc ${VEG_ICE_SFC}
             --drain-ice-deep ${DRAIN_ICE_DEEP} --w-fc ${W_FC} --c3-m ${C3_M}

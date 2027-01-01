@@ -742,7 +742,12 @@ TEST(CloudChamberWallDiffusion, NoSlipMappingUsesProductionScalarAdapter)
         const auto fz = zhost.const_array();
         Real wall_max = Real(0.0);
         Real interior_max = Real(0.0);
-        Real integrated_divergence = Real(0.0);
+        // Accumulate in double: the sum runs over 8^3 cells x 6 face terms of
+        // flux up to ~1, with partial sums well above 1, so a float running sum
+        // drifts by several hundred eps (6e-5 seen) even though every interior
+        // face cancels exactly. In double the double sum leaves only the wall
+        // fluxes to rounding. Unchanged in double precision.
+        double integrated_divergence = 0.0;
         for (int k = domain.smallEnd(2); k <= domain.bigEnd(2); ++k) {
             for (int j = domain.smallEnd(1); j <= domain.bigEnd(1); ++j) {
                 wall_max = std::max(wall_max, std::abs(fx(domain.smallEnd(0),j,k,0)));
@@ -773,9 +778,10 @@ TEST(CloudChamberWallDiffusion, NoSlipMappingUsesProductionScalarAdapter)
         for (int k = domain.smallEnd(2); k <= domain.bigEnd(2); ++k) {
             for (int j = domain.smallEnd(1); j <= domain.bigEnd(1); ++j) {
                 for (int i = domain.smallEnd(0); i <= domain.bigEnd(0); ++i) {
-                    integrated_divergence += fx(i+1,j,k,0) - fx(i,j,k,0) +
-                        fy(i,j+1,k,0) - fy(i,j,k,0) +
-                        fz(i,j,k+1,0) - fz(i,j,k,0);
+                    integrated_divergence +=
+                        static_cast<double>(fx(i+1,j,k,0)) - static_cast<double>(fx(i,j,k,0)) +
+                        static_cast<double>(fy(i,j+1,k,0)) - static_cast<double>(fy(i,j,k,0)) +
+                        static_cast<double>(fz(i,j,k+1,0)) - static_cast<double>(fz(i,j,k,0));
                 }
             }
         }

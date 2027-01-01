@@ -252,6 +252,7 @@ public:
             "or choose a different erf.land_surface_model.");
 
         use_terrain = sc.terrain_type != TerrainType::None;
+        m_latitude_degrees = sc.latitude;
 
         // Where the initial data come from, which can supply the soil layers (see Init)
         m_init_type = sc.init_type;
@@ -593,6 +594,17 @@ public:
     set_terrain_inputs (const amrex::Vector<std::unique_ptr<amrex::MultiFab>>& sst_in,
                         const amrex::Vector<std::unique_ptr<amrex::iMultiFab>>& lmask_in) override;
 
+    void set_latitude_input (const amrex::MultiFab* latitude_in) override
+    {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            latitude_in == nullptr ||
+            (latitude_in->boxArray() == landtype.boxArray() &&
+             latitude_in->DistributionMap() == landtype.DistributionMap()),
+            "SLM: latitude input must have the same 2-D layout and distribution mapping as "
+            "the SLM landtype field");
+        m_latitude = latitude_in;
+    }
+
     int Lsm_Type () override
     {
         return LSM_Type::SLM;
@@ -911,6 +923,11 @@ private:
     // TODO: placeholder landmask array - should probably use the one defined by ERF
     amrex::iMultiFab landmask;
     amrex::iMultiFab landtype; // MODIS landtype (0 for water, 1 to 20 on land)
+    // Non-owning ERF per-column latitude [degrees]. ERF refreshes this before every
+    // Advance, including after a level remake, before UpdateLAI can use it.
+    const amrex::MultiFab* m_latitude = nullptr;
+    // Constant erf.latitude fallback [degrees] for cases without m_latitude.
+    amrex::Real m_latitude_degrees = amrex::Real(90.0);
     amrex::iMultiFab nroot; // number of rooted soil layers used by the Noah BTR=1 stress factor
     amrex::MultiFab LAI; // leaf area index
     amrex::MultiFab SAI; // stem area index
@@ -1012,10 +1029,9 @@ private:
     std::vector<std::vector<amrex::Real>> sai_table; // table containing monthly SAI values for each land type
     std::vector<std::vector<amrex::Real>> lai_table; // table containing monthly LAI values for each land type
 
-    amrex::Gpu::DeviceVector<amrex::Real> d_lai_curr; // GPU LAI values for current month only
-    amrex::Gpu::DeviceVector<amrex::Real> d_lai_next; // GPU LAI values for next month
-    amrex::Gpu::DeviceVector<amrex::Real> d_sai_curr; // GPU SAI values for current month only
-    amrex::Gpu::DeviceVector<amrex::Real> d_sai_next; // GPU SAI values for next month
+    // Twelve contiguous rows for each table, copied to the device at initialization.
+    amrex::Gpu::DeviceVector<amrex::Real> d_lai_table;
+    amrex::Gpu::DeviceVector<amrex::Real> d_sai_table;
 
     bool use_param_file = false;  // whether to initialize using parameters from file
     bool interpolate_lai = false; // whether to interpolate LAI+SAI between monthly values for each landtype (Noah-MP style, dynamic veg=4)

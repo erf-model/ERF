@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -1610,9 +1612,14 @@ TEST(SAMScalar, PrecipMaxFallSpeedIsFluxOverMassOfFastestComponent)
     const amrex::Real v_snow = fluxes.snow / (face_state.rho_avg * face_state.qps_avg);
     const amrex::Real v_grau = fluxes.graupel / (face_state.rho_avg * face_state.qpg_avg);
     const amrex::Real vmax = sam_precip_component_max_fall_speed(face_state, vrain, vsnow, vgrau, rho_0);
+    // The two routes, v*(rho*q)^c and v*(rho*q)^(1+c)/(rho*q), differ by two
+    // pow() roundings, the rounding of 1+c amplified by |ln(rho*q)| ~ 8, and a
+    // few products, quotients and a sqrt: ~12 eps relative, so allow 32 eps.
+    // In double this stays below 1e-12; float lands 2 ulps apart at 5.7 m/s.
+    const amrex::Real route_tol =
+        std::max(amrex::Real(1.0e-12), amrex::Real(32.0) * std::numeric_limits<amrex::Real>::epsilon()) * vmax;
 
-    EXPECT_NEAR(vmax, std::max(v_rain, std::max(v_snow, v_grau)),
-                amrex::Real(1.0e-12) * vmax);
+    EXPECT_NEAR(vmax, std::max(v_rain, std::max(v_snow, v_grau)), route_tol);
     EXPECT_LT(vmax, v_rain + v_snow + v_grau);
     // A fall speed is orders of magnitude larger than the mass flux it carries.
     EXPECT_GT(vmax, amrex::Real(100.0) * (fluxes.rain + fluxes.snow + fluxes.graupel));
@@ -1620,7 +1627,7 @@ TEST(SAMScalar, PrecipMaxFallSpeedIsFluxOverMassOfFastestComponent)
     // A component with no mass does not fall, and a face with none falls at 0.
     face_state.qpg_avg = zero;
     EXPECT_NEAR(sam_precip_component_max_fall_speed(face_state, vrain, vsnow, vgrau, rho_0),
-                std::max(v_rain, v_snow), amrex::Real(1.0e-12) * vmax);
+                std::max(v_rain, v_snow), route_tol);
     face_state.qpr_avg = zero;
     face_state.qps_avg = zero;
     EXPECT_EQ(sam_precip_component_max_fall_speed(face_state, vrain, vsnow, vgrau, rho_0), zero);

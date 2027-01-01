@@ -2,6 +2,7 @@
 #include <AMReX_TimeIntegrator.H>
 
 #include <ERF.H>
+#include <ERF_SurfaceLayer.H>
 #include <ERF_MRI.H>
 #include <ERF_EddyViscosity.H>
 #include <ERF_EOS.H>
@@ -56,6 +57,9 @@ void ERF::advance_dycore (int level,
     BL_PROFILE_VAR("erf_advance_dycore()",erf_advance_dycore);
 
     const Box& domain = fine_geom.Domain();
+
+    // No walls at the bottom and top z-faces (see SolverChoice::dycore_periodic_z)
+    const bool periodic_z = solverChoice.dycore_periodic_z(fine_geom.isPeriodic(2), level);
 
     if (cloud_chamber_budget) {
         cloud_chamber_budget->set_initial_state(state_old[IntVars::cons], fine_geom, 0, old_time);
@@ -250,6 +254,9 @@ void ERF::advance_dycore (int level,
                 {
                     dptr_qv_plane(k-offset) = dptr_qv[k];
                 });
+
+                // Wait for the kernel before the vectors are freed
+                Gpu::streamSynchronize();
             }
             // U, V velocity averages are only needed for the momentum nudging diagnostics below
             // (either sounding-based, gated by nudging_u, or LSF-based, gated by use_lsf)
@@ -295,6 +302,9 @@ void ERF::advance_dycore (int level,
                 {
                     dptr_v_plane(k-v_offset) = dptr_v[k];
                 });
+
+                // Wait for the kernels before the vectors are freed
+                Gpu::streamSynchronize();
             }
         }
 
@@ -312,6 +322,9 @@ void ERF::advance_dycore (int level,
                 t_avg_persistent(k-offset) = dptr_t_plane(k-offset);
             });
         }
+
+        // Wait for the kernel that reads r_plane_d and t_plane_d before they are freed
+        Gpu::streamSynchronize();
     }
 
     if (use_lsf) {
@@ -569,14 +582,14 @@ void ERF::advance_dycore (int level,
             Box tbxxz = mfi.tilebox(IntVect(1,0,1),IntVect(1,1,0));
             Box tbxyz = mfi.tilebox(IntVect(0,1,1),IntVect(1,1,0));
 
-            if (bxcc.smallEnd(2) != domain.smallEnd(2)) {
+            if (periodic_z || bxcc.smallEnd(2) != domain.smallEnd(2)) {
                  bxcc.growLo(2,1);
                 tbxxy.growLo(2,1);
                 tbxxz.growLo(2,1);
                 tbxyz.growLo(2,1);
             }
 
-            if (bxcc.bigEnd(2) != domain.bigEnd(2)) {
+            if (periodic_z || bxcc.bigEnd(2) != domain.bigEnd(2)) {
                  bxcc.growHi(2,1);
                 tbxxy.growHi(2,1);
                 tbxxz.growHi(2,1);
@@ -693,10 +706,10 @@ void ERF::advance_dycore (int level,
         // columns of the fire grid's level only
         const MultiFab* Q_fire_for_pbl = nullptr;
 #ifdef ERF_USE_FIRE
-        if (m_fire_coupler && level == m_fire_coupler->level() &&
+        if (m_fire_coupler && m_fire_coupler->injects_on(level) &&
             m_fire_coupler->params().injects_flux() &&
             tc.mrf_fire_thermal_excess) {
-            Q_fire_for_pbl = m_fire_coupler->get_Q_atm_prev();
+            Q_fire_for_pbl = m_fire_coupler->get_Q_atm_prev(level);
         }
 #endif
 
@@ -785,7 +798,7 @@ void ERF::advance_dycore (int level,
                                 (solverChoice.terrain_type == TerrainType::EB);
     IntVect ngu = (!all_mom_ghosts) ? IntVect(1,1,1) : xvel_old.nGrowVect();
     IntVect ngv = (!all_mom_ghosts) ? IntVect(1,1,1) : yvel_old.nGrowVect();
-    IntVect ngw = (!all_mom_ghosts) ? IntVect(1,1,0) : zvel_old.nGrowVect();
+    IntVect ngw = (!all_mom_ghosts) ? IntVect(1,1,periodic_z ? 1 : 0) : zvel_old.nGrowVect();
 
     const MultiFab* c_vfrac = nullptr;
     if (solverChoice.terrain_type == TerrainType::EB) {
@@ -796,7 +809,7 @@ void ERF::advance_dycore (int level,
                        state_old[IntVars::xmom],
                        state_old[IntVars::ymom],
                        state_old[IntVars::zmom],
-                       domain, domain_bcs_type, c_vfrac);
+                       domain, domain_bcs_type, c_vfrac, cf_fine_side(level, density));
 
     MultiFab::Copy(xvel_new,xvel_old,0,0,1,xvel_old.nGrowVect());
     MultiFab::Copy(yvel_new,yvel_old,0,0,1,yvel_old.nGrowVect());
@@ -832,6 +845,10 @@ void ERF::advance_dycore (int level,
             physbnd_mask[i].BuildMask(fine_geom.Domain(), fine_geom.periodicity(), 1, 1, 0, 1);
         }
     }
+
+    // The time of the stage state, which slow_rhs_fun_pre sets for the acoustic substeps of the
+    // stage (ERF_CFFineMomentum.cpp)
+    double cf_stage_time = old_time;
 
 #include "ERF_TI_no_substep_fun.H"
 #include "ERF_TI_substep_fun.H"

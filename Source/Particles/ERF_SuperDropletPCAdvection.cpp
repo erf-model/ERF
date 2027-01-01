@@ -52,13 +52,19 @@ void SuperDropletPC::AdvectParticles ( int                   a_lev,
 
     const auto proc_ctx = buildProcessContext(a_lev);
     const Geometry& geom = m_gdb->Geom(a_lev);
-    const Box& dom = geom.Domain();
-    const int  k_max = dom.bigEnd(AMREX_SPACEDIM-1) - dom.smallEnd(AMREX_SPACEDIM-1);
+    const Box dom = geom.Domain();
+    const int k_max = dom.bigEnd(AMREX_SPACEDIM-1) - dom.smallEnd(AMREX_SPACEDIM-1);
+    const GpuArray<bool, AMREX_SPACEDIM> is_per {{
+        AMREX_D_DECL(geom.isPeriodic(0), geom.isPeriodic(1), geom.isPeriodic(2))
+    }};
 
     const bool advect_w_flow = m_advect_w_flow;
     const bool advect_w_gravity = m_advect_w_gravity;
     const bool prescribed_advection = m_prescribed_advection;
     const Real prescribed_w = m_prescribed_w;
+    const SDWallNormalInterp wall_norm_interp = m_wall_normal_interp;
+    const SDWallTangentialInterp wall_tang_interp = m_wall_tangential_interp;
+    const SDAdvectionIntegrator adv_integrator = m_advection_integrator;
 
     const auto vterm_type_w = m_term_vel_type_w;
     const auto vterm_type_i = m_term_vel_type_i;
@@ -97,7 +103,9 @@ void SuperDropletPC::AdvectParticles ( int                   a_lev,
             ParticleReal v[AMREX_SPACEDIM];
             v[0] = v[1] = v[2] = zero;
 
-            mac_interpolate(p, ctx.plo, ctx.dxi, umacarr, v);
+            SDAdvection::sd_mac_interpolate(
+                p, ctx.plo, ctx.dxi, umacarr, v,
+                dom, is_per, a_bctypes, wall_norm_interp, wall_tang_interp);
             if (amrex::isnan(v[0]) || amrex::isnan(v[1]) || amrex::isnan(v[2])) {
                 v[0] = zero; v[1] = zero; v[2] = zero;
             }
@@ -194,13 +202,66 @@ void SuperDropletPC::AdvectParticles ( int                   a_lev,
                 const Real y0 = static_cast<Real>(p.pos(1));
                 const Real z_phys0 = static_cast<Real>(ERF::ParticlePos::z_from_zeta(
                     x0, y0, p.pos(AMREX_SPACEDIM-1), ctx.plo, ctx.dxi, zheight));
+
+                ParticleReal v_adv[AMREX_SPACEDIM] = { v[0], v[1], v[AMREX_SPACEDIM-1] };
+
+                if (adv_integrator == SDAdvectionIntegrator::rk2 && advect_w_flow) {
+                    // Explicit 2-stage midpoint step on the frozen velocity field at t^n
+                    // (second-order accurate for steady/frozen flows; first-order in time
+                    // for unsteady flows since a_flow_vel is at t^n rather than t^n + dt/2).
+                    const Real half_dt = Real(0.5) * static_cast<Real>(a_dt);
+                    Real x_h = x0 + half_dt * static_cast<Real>(v[0]);
+                    Real y_h = y0 + half_dt * static_cast<Real>(v[1]);
+                    Real z_h = z_phys0 + half_dt * static_cast<Real>(v[AMREX_SPACEDIM-1]);
+                    if (advect_w_gravity) {
+                        z_h -= half_dt * static_cast<Real>(terminal_vel);
+                    }
+
+                    ParticleType p_h = p;
+                    p_h.pos(0) = static_cast<ParticleReal>(x_h);
+                    p_h.pos(1) = static_cast<ParticleReal>(y_h);
+                    p_h.pos(AMREX_SPACEDIM-1) = static_cast<ParticleReal>(
+                        ERF::ParticlePos::zeta_from_z(x_h, y_h, z_h, ctx.plo, ctx.dxi, zheight, k_max));
+                    SDAdvection::clampProbePositionForVel(
+                        p_h, ctx.plo, ctx.dxi, dom, is_per, umacarr);
+
+                    ParticleReal v_mid[AMREX_SPACEDIM] = { zero, zero, zero };
+                    SDAdvection::sd_mac_interpolate(
+                        p_h, ctx.plo, ctx.dxi, umacarr, v_mid,
+                        dom, is_per, a_bctypes, wall_norm_interp, wall_tang_interp);
+                    if (amrex::isnan(v_mid[0]) || amrex::isnan(v_mid[1]) || amrex::isnan(v_mid[2])) {
+                        v_mid[0] = v[0];
+                        v_mid[1] = v[1];
+                        v_mid[2] = v[2];
+                    }
+
+                    if (prescribed_advection) {
+                        const double t_mid = a_time + 0.5 * a_dt;
+                        if (prescribed_w != Real(0.0)) {
+                            v_mid[2] = static_cast<ParticleReal>(prescribed_w);
+                        } else if (t_mid < 600.0) {
+                            ParticleReal rho_mid = density;
+                            if (!ERF::Interpolation::stencilOutOfBoundsZ(p_h, ctx.plo, ctx.dxi, density_arr)) {
+                                cic_interpolate(p_h, ctx.plo, ctx.dxi, density_arr, &rho_mid, 1);
+                            }
+                            v_mid[2] = two * sin(PI * t_mid / 600.0) / rho_mid;
+                        } else {
+                            v_mid[2] = zero;
+                        }
+                    }
+
+                    for (int dim = 0; dim < AMREX_SPACEDIM; ++dim) {
+                        v_adv[dim] = v_mid[dim];
+                    }
+                }
+
                 Real x_n = x0;
                 Real y_n = y0;
                 Real z_n = z_phys0;
                 if (advect_w_flow) {
-                    x_n += static_cast<Real>(a_dt * v[0]);
-                    y_n += static_cast<Real>(a_dt * v[1]);
-                    z_n += static_cast<Real>(a_dt * v[AMREX_SPACEDIM-1]);
+                    x_n += static_cast<Real>(a_dt * v_adv[0]);
+                    y_n += static_cast<Real>(a_dt * v_adv[1]);
+                    z_n += static_cast<Real>(a_dt * v_adv[AMREX_SPACEDIM-1]);
                 }
                 if (advect_w_gravity) {
                     z_n -= static_cast<Real>(a_dt * terminal_vel);

@@ -179,9 +179,10 @@ TEST(MOSTAverageParallel, BothPoliciesSupportKAndZrefOnEveryWall)
                 int wall_offset = 0;
                 int expected_index = requested_k;
                 if (use_zref) {
-                    wall_offset = static_cast<int>(std::floor(
+                    // The cell that holds the distance, a face keeping the cell nearer the wall
+                    wall_offset = static_cast<int>(std::ceil(
                         (zlo_absolute ? requested_zref - fields.geom.ProbLo(dir)
-                                      : requested_zref) / dz - myhalf));
+                                      : requested_zref) / dz)) - 1;
                     expected_index = face.isLow()
                         ? fields.domain.smallEnd(dir) + wall_offset
                         : fields.domain.bigEnd(dir) - wall_offset;
@@ -230,8 +231,8 @@ TEST(MOSTAverageParallel, DistributedTerrainKIndexDrivesBothPolicies)
     const Geometry geom = make_parallel_geometry();
     for (const auto& face : all_faces()) {
         const int dir = face.coordDir();
-        const int wall_offset = static_cast<int>(std::floor(
-            requested_distance / geom.CellSize(dir) - myhalf));
+        const int wall_offset = static_cast<int>(std::ceil(
+            requested_distance / geom.CellSize(dir))) - 1;
         const int expected_index = face.isLow()
             ? geom.Domain().smallEnd(dir) + wall_offset
             : geom.Domain().bigEnd(dir) - wall_offset;

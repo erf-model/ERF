@@ -211,8 +211,10 @@ Over steep terrain more off-centering may be needed.  With ``erf.use_variable_be
 surface and the vertical acoustic Courant number there.  Rather than using the smallest
 :math:`\beta_s` that is neutrally stable (amplification factor of exactly one), which leaves
 marginal modes undamped, :math:`\beta_s` is chosen so that the maximum amplification factor
-per substep is a target value :math:`\lambda = 0.98`: just enough off-centering to damp every
+per substep is a target value :math:`\lambda`: just enough off-centering to damp every
 mode, and no more, so that the dissipation added is the minimum consistent with stability.
+:math:`\lambda` is set with ``erf.beta_s_lambda`` (default 0.98), which must lie in
+:math:`[0.8, 1]`; :math:`\lambda = 1` gives neutral stability.
 With
 
 .. math::
@@ -264,7 +266,7 @@ substeps, the smoothstep weight :math:`w` blends them over
 :math:`Z \le \alpha Z_{crit}` and :math:`\beta_s = \beta_{hi}` for :math:`Z \ge Z_{crit}`.
 
 Note that the only upper cap on :math:`\beta_s` is the one in :math:`\beta_{hi}`: on faces with
-:math:`\sigma^2 \ge \lambda = 0.98` and :math:`Z \ge Z_{crit}` (e.g.
+:math:`\sigma^2 \ge \lambda` and :math:`Z \ge Z_{crit}` (e.g.
 :math:`Z_{crit} \approx 4.2` for :math:`\sigma^2 = 1`), we get :math:`\beta_s = 1`, i.e. a
 fully implicit, first-order and strongly damping, vertical acoustic update on those faces.
 
@@ -274,22 +276,26 @@ face by :math:`\beta_2` of that face, so that the entries of the tridiagonal sys
 :math:`k` carry :math:`\beta_2` of face :math:`k` times :math:`\beta_2` of face :math:`k-1`,
 :math:`k` or :math:`k+1`.  Without terrain, :math:`\sigma^2 = 0`, so
 :math:`Z_{crit} = 4 \times 10^4` and in practice :math:`\beta_s = \beta_{lo} = \beta_{hi} =
-(1 - \lambda)/(1 + \lambda) \approx 0.0101`.  Since the amplification factor applies each
+(1 - \lambda)/(1 + \lambda)`, :math:`\approx 0.0101` for the default :math:`\lambda = 0.98`.  Since the amplification factor applies each
 substep, the damping of the least-damped mode over a large step is :math:`\lambda^{n_{sub}}`.
 Over flat terrain, ``erf.use_variable_beta_s`` therefore gives less acoustic damping than the
 default constant :math:`\beta_s = 0.1`; only the target amplification factor on each face is
 met.
 
-If ``erf.use_variable_beta_s`` is not given in the inputs, it is turned on automatically when
-the constant :math:`\beta_s` would be unstable.  On a terrain-fitted mesh with implicit
-substepping, ERF compares ``erf.beta_s`` with the largest :math:`h_\xi^2 + h_\eta^2` over the
-:math:`w`-faces of each level whenever the level has a new set of grids (at initialization, on
-the first step after a restart, and right after a regrid, before the new grids take a step), and
-every coarse step on a moving terrain.  If ``erf.beta_s`` is below :math:`\min(\sigma^2, 1)`,
-the neutral (:math:`\lambda = 1`) high-:math:`Z` stability limit, on any level, ``erf.use_variable_beta_s`` is set to true for
-all levels for the rest of the run and a message is printed.  The switch is saved in the
-checkpoint, so a restarted run keeps it.  Setting ``erf.use_variable_beta_s = false`` explicitly
-keeps the constant ``erf.beta_s``.
+If ``erf.use_variable_beta_s`` is not given in the inputs, the constant :math:`\beta_s` is
+raised where it would be unstable.  On a terrain-fitted mesh with implicit substepping, ERF
+compares ``erf.beta_s`` with :math:`\beta_{hi}` of the largest :math:`\sigma^2 = h_\xi^2 +
+h_\eta^2` over the :math:`w`-faces of each level whenever the level has a new set of grids (at
+initialization, on the first step after a restart, and right after a regrid, before the new
+grids take a step), and every coarse step on a moving terrain.  :math:`\beta_{hi}` is the
+high-:math:`Z` limit, above which every :math:`Z` is damped to :math:`\lambda`; for
+:math:`\lambda = 1` it is the neutral limit :math:`\min(\sigma^2, 1)`.  If ``erf.beta_s`` is
+below it on any level, ``erf.beta_s`` is raised to it for all levels for the rest of the run
+(it is never lowered again) and a message is printed.  The raised value is saved in the
+checkpoint, so a restarted run with the same ``erf.beta_s`` and ``erf.beta_s_lambda`` keeps it.
+Setting ``erf.use_variable_beta_s = false`` explicitly keeps the constant ``erf.beta_s`` as
+given, stable or not, and ``erf.use_variable_beta_s = true`` uses the variable
+:math:`\beta_s` above.
 
 To solve the coupled system, we first evolve the equations for :math:`U^{\prime \prime, \tau + \delta \tau}`  and
 :math:`V^{\prime \prime, \tau + \delta \tau}` explicitly using :math:`\Theta^{\prime \prime, \tau}` which is already known.

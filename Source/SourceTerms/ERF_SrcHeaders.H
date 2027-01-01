@@ -33,7 +33,7 @@ void make_buoyancy (int level,
                     const int anelastic);
 
 void fill_pressure_from_eos (const amrex::MultiFab& cons,
-                             amrex::MultiFab& p,
+                             amrex::MultiFab& p_mf,
                              int ngrow,
                              bool use_moisture,
                              int domain_klo);
@@ -50,7 +50,7 @@ void make_gradp_pert (int level,
                       amrex::Vector<amrex::MultiFab>& gradp);
 
 void compute_gradp (int lev,
-                    const amrex::MultiFab& p,
+                    const amrex::MultiFab& p_mf,
                     const amrex::Geometry& geom,
                     const amrex::MultiFab& z_phys_cc,
                     amrex::Vector<std::unique_ptr<amrex::MultiFab>>& mapfac,
@@ -58,7 +58,7 @@ void compute_gradp (int lev,
                     amrex::Vector<amrex::MultiFab>& gradp,
                     const SolverChoice& solverChoice);
 
-void compute_gradp_xy (const amrex::MultiFab& p,
+void compute_gradp_xy (const amrex::MultiFab& p_mf,
                        const amrex::Geometry& geom,
                        const amrex::MultiFab& z_phys_cc,
                        amrex::Vector<std::unique_ptr<amrex::MultiFab>>& mapfac,
@@ -66,15 +66,16 @@ void compute_gradp_xy (const amrex::MultiFab& p,
                        amrex::Vector<amrex::MultiFab>& gradp,
                        const SolverChoice& solverChoice);
 
-void compute_gradp_z (const amrex::MultiFab& p,
+void compute_gradp_z (const amrex::MultiFab& p_mf,
                       const amrex::Geometry& geom,
                       const amrex::MultiFab& z_phys_cc,
                       const eb_& ebfact,
                       amrex::Vector<amrex::MultiFab>& gradp,
                       const SolverChoice& solverChoice,
-                      bool use_zcc);
+                      bool use_zcc,
+                      bool periodic_z = false);
 
-void compute_gradp_hse (const amrex::MultiFab& p,
+void compute_gradp_hse (const amrex::MultiFab& p_mf,
                         const amrex::MultiFab& rhopert,
                         const amrex::Geometry& geom,
                         const amrex::MultiFab& z_phys_cc,
@@ -199,7 +200,8 @@ void make_mom_sources (int level,
                        const LargeScaleForcingData& lsf_data,
                        std::unique_ptr<amrex::MultiFab>& lsf_tendencies,
                        const eb_& ebfact,
-                       bool is_slow_step);
+                       bool is_slow_step,
+                       double if_level_creation_time);
 
 void add_thin_body_sources (amrex::MultiFab& xmom_source,
                             amrex::MultiFab& ymom_source,

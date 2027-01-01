@@ -13,6 +13,14 @@ foreach(arg PYTHON TEST_DIR RUN_DIR ERF_EXECUTABLE PLOTFILE_READER_DIR SLM_PARAM
   endif()
 endforeach()
 
+# The plotfile checker must itself reject both NaNs and values outside its comparison bands.
+execute_process(COMMAND "${PYTHON}" "${TEST_DIR}/check_delayed_nest.py" --self-test
+  WORKING_DIRECTORY "${RUN_DIR}" OUTPUT_FILE "${RUN_DIR}/checker_self_test.log"
+  ERROR_FILE "${RUN_DIR}/checker_self_test.err" RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "WRFInput_DelayedNest checker self-test failed (${status}); inspect ${RUN_DIR}/checker_self_test.err")
+endif()
+
 execute_process(COMMAND "${PYTHON}" "${TEST_DIR}/make_wrfinput.py"
   WORKING_DIRECTORY "${RUN_DIR}" OUTPUT_FILE "${RUN_DIR}/generate.log"
   ERROR_FILE "${RUN_DIR}/generate.err" RESULT_VARIABLE status)
@@ -71,6 +79,29 @@ run_leg(slm pass
   slm.nsoil=4 "slm.soil_dz=0.1 0.3 0.6 1.0" slm.use_parameter_file=true
   slm.parameter_file=${SLM_PARAMETER_FILE} slm.veg_dataset=modis slm.soil_dataset=stas
   erf.plot_lsm=true)
+# On a shallow delayed nest, SLM's first ground-energy solve consumes DZS immediately.
+# d02 deliberately has different DZS from the configured d01 values: the checker verifies
+# that its own file overwrites the deterministic allocation default. TwoStream supplies the
+# radiation forcing that exercises that solve.
+run_leg(slm_twostream pass
+  max_step=4 amr.max_level=1 "amr.ref_ratio_vect=2 2 2" amr.refine_whole_domain_dir=-1
+  erf.refinement_indicators=box1 erf.box1.max_level=1
+  "erf.box1.in_box_lo_indices=12 8 0" "erf.box1.in_box_hi_indices=23 19 7"
+  erf.nc_init_file_0=wrfinput_slm_d01 erf.nc_init_file_1=wrfinput_slm_d02
+  erf.land_surface_model=SLM erf.interp_atmos_from_coarse=true
+  zlo.type=surface_layer erf.most.z0=0.01 erf.most.zref=2.5
+  erf.surface_layer.flux_type=moeng erf.les_type=Smagorinsky erf.Cs=0.1
+  slm.nsoil=4 "slm.soil_dz=0.1 0.3 0.6 1.0" slm.use_parameter_file=true
+  slm.parameter_file=${SLM_PARAMETER_FILE} slm.veg_dataset=modis slm.soil_dataset=stas
+  erf.radiation_model=TwoStream erf.radiation.sw_enabled=true erf.radiation.lw_enabled=true
+  erf.radiation.tau_per_layer=0.0125 erf.radiation.tau_lw_per_layer=0.25
+  erf.radiation.sw_visible_fraction=0.4 erf.fixed_solar_zenith_angle=0.5
+  erf.fixed_total_solar_irradiance=1361 erf.rad_t_sfc=300
+  erf.radiation.diag_csv_enable=false erf.radiation.diag_stdout_enable=false erf.plot_lsm=true)
+file(READ "${RUN_DIR}/slm_twostream/run.log" slm_twostream_log)
+if(NOT slm_twostream_log MATCHES "\\[Level 1 step 1\\] Advanced")
+  message(FATAL_ERROR "The slm_twostream leg did not complete level 1's first delayed step; inspect ${RUN_DIR}/slm_twostream/run.log")
+endif()
 unset(inputs_glob)
 # d03 closer to d02's corner than the proper-nesting buffer: stop, do not clip or grow d02
 run_leg(edge fail erf.nc_init_file_2=wrfinput_d03_edge)

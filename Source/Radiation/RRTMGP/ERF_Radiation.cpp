@@ -871,7 +871,8 @@ Radiation::mf_to_buffers (iMultiFab* lmask,
                 rel = WSMRadius::wsm6_cloud_effective_radius(qc, r);
                 rei = WSMRadius::ice_effective_radius(qi, r);
             } else if (eff_radii == EffectiveRadii::WDM6) {
-                const Real nc = std::max(cons_arr(i,j,k,nc_comp)/r, Real(0.));
+                // WDM6's droplet number is a concentration (m^-3), stored as is
+                const Real nc = std::max(cons_arr(i,j,k,nc_comp), Real(0.));
                 rel = WSMRadius::wdm6_cloud_effective_radius(qc, nc, r);
                 rei = WSMRadius::ice_effective_radius(qi, r);
             }

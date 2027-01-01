@@ -120,17 +120,28 @@ erf.radiation.seb_soil_type           = 0       # A Noah-MP soil category, 1-19 
 # q_surf = q_air + r_a [ f_veg (q_sat - q_air)/(r_a + r_c)
 #                        + (1 - f_veg) (RH_g q_sat - q_air)/(r_a + r_soil) ], f_veg = 0 without a
 # vegetation type, with the aerodynamic resistance r_a of the surface layer's moisture flux
-# (Jimenez psi_h, limited as its kernel); Noah's big-leaf Jarvis canopy resistance r_c on the
+# (Jimenez psi_h, limited as its kernel); the canopy resistance r_c of seb_stomatal_resistance, by
+# default Noah's big-leaf Jarvis form on the
 # parameters of Noah-MP's option 2 (RS, RGL, HS, TOPT, RSMAX of the category), the leaf
 # area index, the net shortwave the balance holds over (1 - albedo), T_s, the vapor
 # deficit and beta_soil; and Noah-MP's bare-soil resistance r_soil (option 1, Sakaguchi and
 # Zeng) on seb_soil_type, with the pore air's relative humidity RH_g = exp(psi g / (R_v T_s)),
 # psi = -SATPSI (q_s / theta_sat)^-b: near 0 at the wilting point, where the bare soil does
 # not evaporate (it may take up vapor).
+# With seb_soil_under_canopy the vegetated part is instead f_veg (q_c - q_air), q_c the mixing
+# ratio of the canopy air, where (q_c - q_air)/r_a = (q_sat - q_c)/r_c
+# + (RH_g q_sat - q_c)/(r_u + r_soil), r_c at the canopy air's humidity and r_u Noah-MP's neutral
+# resistance under the canopy (HVT, CWPVT, Z0MVT, Z0SOIL, leaf plus stem area index).
 # q_s is one top layer: transpiration drains it too, where Noah-MP uses the root zone.
 erf.radiation.seb_vegetation_type     = 0       # A Noah-MP land-use category, 1-20 except 15-17 (snow and ice, barren, water: no vegetation; stops at start-up) (modified IGBP MODIS), or 0 for bare soil (f_veg = 0). Default 0.
+erf.radiation.seb_stomatal_resistance = jarvis   # Stomatal model of the canopy resistance: jarvis (Noah-MP's option 2) or ball_berry (its option 1 and default: photosynthesis and humidity). Only with seb_vegetation_type (stops at start-up otherwise). Default: jarvis
 erf.radiation.seb_vegetation_fraction = 1.0     # Vegetated fraction f_veg, in [0, 1]. Only with seb_vegetation_type (stops at start-up otherwise). Default 1.
 erf.radiation.seb_leaf_area_index     = 2.0     # Leaf area index [m2/m2], >= 0, fixed for the run; only with seb_vegetation_type (stops at start-up otherwise). Default: the category's monthly LAI interpolated to start_datetime as Noah-MP does, shifted half a year when erf.rad_cons_lat < 0 (a NOTE prints it); without start_datetime it must be given.
+erf.radiation.seb_soil_under_canopy   = false    # Let the soil under the canopy evaporate too, through the canopy air it shares with the leaves; the stomata then take that air's humidity. Meant for seb_stomatal_resistance = ball_berry. Needs seb_vegetation_type (stops at start-up otherwise). Default: false
+# erf.radiation.seb_stem_area_index   = 1.1      # Stem area index [m2/m2] >= 0. Only with seb_soil_under_canopy (stops at start-up otherwise). Default: the table's, at the dates of seb_leaf_area_index
+erf.radiation.seb_canopy_interception = false    # Let the leaves hold water (Noilhan and Planton 1989, Sec. 5): they take the vegetated fraction of the rain and the dew, the wet part evaporates at the potential rate, and the water above the capacity drips to the soil. Needs seb_vegetation_type and seb_precipitation_source = microphysics; not with seb_snow_enable or seb_soil_under_canopy (stops at start-up). Default: false
+# erf.radiation.seb_canopy_water_capacity_kg_m2 = 0.2   # Water the leaves hold per unit of leaf area [kg/m2], in (0, 2]: the most water on the leaves is this times the vegetated fraction times the leaf area index. Only with seb_canopy_interception (stops at start-up otherwise). Default: 0.2
+# erf.radiation.seb_canopy_water_initial_kg_m2  = 0.0   # Water on the leaves at the start [kg/m2 of ground] >= 0. Only with seb_canopy_interception (stops at start-up otherwise). Default: 0
 #   MODIS categories: 1 evergreen needleleaf forest, 2 evergreen broadleaf forest,
 #   3 deciduous needleleaf forest, 4 deciduous broadleaf forest, 5 mixed forests,
 #   6 closed shrublands, 7 open shrublands, 8 woody savannas, 9 savannas, 10 grasslands,

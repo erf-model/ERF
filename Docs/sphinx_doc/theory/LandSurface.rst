@@ -121,6 +121,13 @@ or the ``met_em`` files, and an idealized run whose ``erf.is_land`` does not mat
 file's coastline. By default a disagreement stops the run; ``erf.noahmp_mask_check = warn``
 prints it and continues, and ``off`` skips the check.
 
+Sea ice is counted on its own. real.exe writes sea ice in a ``wrfinput`` for Noah or Noah-MP
+as ice-category land with ``SEAICE = 1`` (``LANDMASK = XLAND = 1``), so ERF calls such a cell
+land while Noah-MP skips it. WRF gives these cells to its sea-ice scheme; ERF has no sea-ice
+surface yet (`#5528 <https://github.com/erf-model/ERF/issues/5528>`__), so no surface fluxes
+are computed there. The check names them as sea ice, since no change to the land mask fixes
+them; ``warn`` runs the case with those cells unforced.
+
 Noah-MP also needs:
 
 - **Radiation.** Noah-MP integrates on the downwelling shortwave, downwelling longwave and solar
@@ -134,13 +141,14 @@ Noah-MP also needs:
   252 K in one land hour. With RRTMGP or TwoStream, inputs still missing on the first land step
   mean the coupling did not reach that level (RRTMGP does not solve on a fine level that is a
   nested patch), and ERF stops with a message instead of running on zero.
-  On static terrain-following grids with RRTMGP, ``erf.topo_shading`` and
-  ``erf.slope_rad`` optionally correct direct sunlight for terrain obstruction
-  and slope before supplying Noah-MP's broadband shortwave forcing. The mask
-  and correction follow ``erf.rad_freq_in_steps``; diffuse shortwave, longwave,
-  and the original solar zenith cosine are preserved. These terrain options
-  currently require RRTMGP. See :ref:`inputs-topographic-radiation` for controls
-  and :ref:`sec:Plotfile2DTopographicRadiation` for the diagnostic outputs.
+  On static terrain-following grids, RRTMGP and TwoStream can apply
+  ``erf.topo_shading``, ``erf.if_building_shading``, and ``erf.slope_rad``
+  before supplying Noah-MP's broadband shortwave forcing. Diffuse shortwave,
+  longwave, and the original solar zenith cosine are preserved. RRTMGP updates
+  the correction with its radiation interval; TwoStream updates its ray-traced
+  masks at ``erf.shading_update_interval`` and its forcing every sweep. See
+  :ref:`inputs-topographic-radiation` for controls and
+  :ref:`sec:Plotfile2DTopographicRadiation` for diagnostic outputs.
 - **A surface layer.** The land model's fluxes reach the atmosphere only through the surface
   layer, so a ``surface_layer`` boundary is needed (``zlo.type = "surface_layer"``); without one
   ERF warns that the fluxes will not be applied. The surface layer in turn needs a diffusive
@@ -203,7 +211,9 @@ keys are written in full.
        ``seb_init_t_deep_from_file`` reads ``TMN``.
    * - Surface temperature
      - Force-restore equation, explicit, one step per ERF step, with one bulk heat capacity
-       (``seb_surface_heat_capacity``, 2.0e4 J/m²/K, or from ``seb_soil_type``). With
+       (``seb_surface_heat_capacity``, 2.0e4 J/m²/K, or from ``seb_soil_type``), or with
+       ``seb_heat_capacity_from_soil_water`` one per column from its soil and deep water at
+       every step. With
        ``seb_prognostic_enable``, clamped after each step to [``seb_prognostic_t_min_k``,
        ``seb_prognostic_t_max_k``] = [200, 340] K without a message; the upper bound is not applied
        under snow.
@@ -239,12 +249,13 @@ keys are written in full.
        a radiation file gets zero radiation and no warning.
    * - Soil water and evaporation
      - One surface water content with a soil-water factor between wilting point and field
-       capacity. With ``seb_vegetation_type`` and ``seb_soil_type``, Jarvis canopy and soil
-       resistances from Noah-MP's tables.
+       capacity. With ``seb_vegetation_type`` and ``seb_soil_type``, canopy (Jarvis, or
+       Ball-Berry with ``seb_stomatal_resistance = ball_berry``) and soil resistances from Noah-MP's tables;
+       soil under the canopy with ``seb_soil_under_canopy``.
      - Water in each layer, moved by an implicit (Thomas algorithm) diffusion and gravity solve.
        The bottom is closed except for water above saturation.
      - Noah-MP's soil water, runoff and groundwater options, set in ``namelist.erf``.
-     - Force-restore has one water bucket and the Jarvis form only. SLM has no gravity drainage
+     - Force-restore has one water bucket. SLM has no gravity drainage
        out of the bottom layer below saturation.
    * - Precipitation and runoff
      - ``seb_precipitation_source = microphysics`` (default ``none``). Runoff above saturation;
@@ -254,8 +265,8 @@ keys are written in full.
      - Microphysics surface precipitation. Runoff is computed but not routed in ERF.
      - Without microphysics none of the three gets precipitation.
    * - Vegetation
-     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 13, 15-17 and 20), ``seb_vegetation_fraction``
-       and ``seb_leaf_area_index``. No canopy temperature or interception.
+     - Optional ``seb_vegetation_type`` (MODIS 1-20 except 13, 15-17 and 20), ``seb_vegetation_fraction``,
+       ``seb_leaf_area_index`` and, with ``seb_soil_under_canopy``, ``seb_stem_area_index``. Optional water on the leaves (``seb_canopy_interception``: rain, dew, drip). No canopy temperature.
      - ``slm.landtype0`` (MODIS 0-16) and ``slm.LAI0``, or the file's land use and ``LAI``.
        Jarvis stomata, canopy temperature, interception.
      - Canopy from ``NoahmpTable.TBL``. Stomata Ball-Berry (option 1, default) or Jarvis
@@ -266,7 +277,9 @@ keys are written in full.
        with optional snow density, albedo ageing and snow heat capacity
        (``seb_snow_ageing_enable``, default false; Douville et al. 1995, Sec. 2.2) and
        masking of the snow by the canopy (``seb_snow_canopy_masking``, default false;
-       their Eqs. 20-23; needs ``seb_deep_prognostic_enable``).
+       their Eqs. 20-23; needs ``seb_deep_prognostic_enable``) and sublimation of the
+       snow-covered part at the potential rate (``seb_snow_direct_sublimation``, default
+       false).
        Optional soil ice in two reservoirs with its latent heat
        (``seb_soil_freezing_enable``, default false; Boone et al. 2000).
      - No snow. No latent heat of soil freezing; no water moves between a frozen layer and its
@@ -329,7 +342,11 @@ grassland, dry bare soil and moist bare soil. Against Noah-MP with Jarvis stomat
 the force-restore skin temperature is within about 2 K, its sensible heat within about 11 %, its
 latent heat within about 5 %, and the boundary-layer depth within about 6 %. Against Noah-MP's
 default Ball-Berry stomata (option 1), the force-restore latent heat over grass near its peak
-(3.8 h) is 2.4 times higher. Over the dry bare soil both latent heat fluxes are below
+(3.8 h) is 2.4 times higher with its default Jarvis stomata, and half as large with
+``erf.radiation.seb_stomatal_resistance = ball_berry`` (82 against 166.5 W/m²; the skin is then
+1.2 K cooler than Noah-MP's, and the sensible heat 20 % higher). Adding
+``erf.radiation.seb_soil_under_canopy = true`` to Ball-Berry raises it to 154 W/m², with the
+sensible heat within 3 %. Over the dry bare soil both latent heat fluxes are below
 5 W/m². The case uses a soil-derived heat capacity (about 1.2e5 J/m²/K), not
 the 2.0e4 J/m²/K default. No case
 compares SLM with either model.

@@ -25,8 +25,10 @@
 //    solid column as a box, periodic images included; the shadow at the landing column
 //    by the same slab method), not from the code's column walk.
 //  - The reflected light on every face, with the input on and off.
-//  - The window of the shadow walk: a building farther from the face than the map's reach
-//    is not seen, wherever the patch ends.
+//  - The faces read the ground's own shadow (compute_ground_shadow()), one field.
+//  - The window of the faces' own walk, for a column the level's boxes do not cover: a
+//    building farther from the face than the map's reach is not seen, wherever the patch
+//    ends.
 
 namespace {
 
@@ -409,6 +411,8 @@ TEST(IBSEBGroundViewShadow, LandingOffsetsPackAndUnpack)
     EXPECT_FALSE(ibseb::landing_kept(0, -32768, m));
 }
 
+// For ground the level's boxes do not cover (the faces' own walk, the fallback of
+// ibseb::ground_view_lit()):
 // The shadow walk from a landing column stays within the map's reach of the face's own
 // column, in x and in y: every rank's patch holds that window around its faces, so the
 // answer does not depend on where the patch ends. A building inside the window shades;
@@ -547,6 +551,7 @@ TEST(IBSEBGroundViewShadow, ShadowWalkIsTheGroundShadowsWalk)
     EXPECT_EQ(m.center_y(1), Real(15.0));
 }
 
+// For ground the level's boxes do not cover (the faces' own walk):
 // The same face on two maps of the same periodic street: the whole domain, wrapped, as
 // a rank that holds all of it has it, and a patch that ends at the reach of the face, as
 // a rank that holds only the face's column has it. The maps are sized as
@@ -590,4 +595,213 @@ TEST(IBSEBGroundViewShadow, SameAnswerOnAPatchAndOnTheWholeDomain)
     // walk without the window would find the far tower on one map only.
     EXPECT_GE(n_shaded_total, 2);
     EXPECT_GE(n_beyond_total, 2);
+}
+
+// The faces and the ground read one ground-shadow field. Two 40 m walls across a street
+// that is periodic in x and in y, 140 m apart (columns 10-11 and 26-27 of 10 m), the sun
+// in the east 30 degrees up. With 4 x 2 view rays and a sun floor of 25 degrees the map's
+// reach is 12 columns. The east wall's shadow covers columns 19 to 25; the top faces on
+// the east side of the west wall (fluid column 12) see it 8 columns away, and the wall
+// that casts it is 14 columns away, beyond the reach of those faces. Each face's sunlit ground
+// view is the count of its ground rays over the columns the two-stream ground's shadow
+// (compute_ground_shadow()) leaves sunlit, to the last bit, on one box and on many.
+// Before the one field, the faces cast their own ray from each landing column, stopped
+// at the reach of the face: that ray missed the east wall and the faces counted the
+// shadow as sunlit ground.
+TEST(IBSEBGroundViewShadow, FacesReadTheGroundsShadow)
+{
+    using namespace amrex;
+    const int nx = 64, ny = 4;
+    const RealBox rb({0.0, 0.0, 0.0}, {640.0, 40.0, 80.0});
+    const Box dom(IntVect(0, 0, 0), IntVect(nx - 1, ny - 1, 7));
+    const Geometry geom(dom, rb, 0, {1, 1, 0});
+    for (const int max_box : {64, 8}) {
+        BoxArray ba(dom);
+        ba.maxSize(IntVect(max_box, max_box, 8));
+        const DistributionMapping dm(ba);
+        MultiFab blank(ba, dm, 1, 1);
+        fill_blanking(blank, geom, {{10, 11, 0, ny - 1, 3}, {26, 27, 0, ny - 1, 3}});
+
+        IBSEBParams params;
+        params.enable = true;
+        params.sun_mode = "fixed";
+        params.sun_zenith_deg = 60.0;
+        params.sun_azimuth_deg = 90.0;
+        params.sun_min_elev_deg = 25.0;
+        params.sw_direct_normal = 800.0;
+        params.sw_diffuse = 100.0;
+        params.view_n_az = 4;
+        params.view_n_el = 2;
+        params.ground_view_shadow = true;
+        IBFaceSet faces(params, 0);
+        faces.build(blank, geom);
+        faces.release_labels();
+        faces.compute_view_fractions();
+        ASSERT_EQ(faces.ray_map().reach_x, 12);
+        faces.compute_shortwave(Real(0.0));
+
+        // The two-stream ground's shadow, on the level's grids flattened in z.
+        BoxList bl2d = ba.boxList();
+        for (Box& b : bl2d) { b.setRange(2, 0); }
+        MultiFab shadow(BoxArray(std::move(bl2d)), dm, 1, 0);
+        shadow.setVal(-7.0);
+        faces.compute_ground_shadow(shadow);
+        std::vector<Real> sh(static_cast<size_t>(nx) * ny, Real(-7.0));
+        for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+            FArrayBox h(mfi.validbox(), 1, The_Pinned_Arena());
+            Gpu::dtoh_memcpy(h.dataPtr(), shadow[mfi].dataPtr(), h.nBytes());
+            const auto a = h.const_array();
+            const Box& bx = mfi.validbox();
+            for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+                for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) { sh[static_cast<size_t>(i) * ny + j] = a(i, j, 0); }
+            }
+        }
+        for (int i = 0; i < nx; ++i) {
+            for (int j = 0; j < ny; ++j) {
+                // Under the walls, and west of each wall for 65 m (40 m / tan 30 degrees, to the
+                // column centers): columns 3 to 11 and 19 to 27.
+                const Real expect = ((i >= 3 && i <= 11) || (i >= 19 && i <= 27)) ? Real(1.0) : Real(0.0);
+                ASSERT_EQ(sh[static_cast<size_t>(i) * ny + j], expect) << "column (" << i << "," << j << "), boxes of " << max_box;
+            }
+        }
+
+        const auto fi = host(faces.d_i), fj = host(faces.d_j), dir = host(faces.d_dir), side = host(faces.d_side);
+        const auto start = host(faces.d_gnd_start), far = host(faces.d_gnd_far), rays = host(faces.d_gnd_rays);
+        const auto land = host(faces.d_gnd_land);
+        const auto fg = host(faces.d_f_ground), fl = host(faces.d_f_ground_lit);
+        const Real w = ibseb::hemisphere_ray_weight(params.view_n_az, params.view_n_el);
+        int n_wall_shaded = 0;
+        for (int f = 0; f < faces.n_faces(); ++f) {
+            int n_lit = far[f];
+            for (int n = start[f]; n < start[f + 1]; ++n) {
+                int di = 0, dj = 0;
+                ibseb::unpack_landing(land[n], di, dj);
+                const int ci = ((fi[f] + di) % nx + nx) % nx, cj = ((fj[f] + dj) % ny + ny) % ny;
+                if (sh[static_cast<size_t>(ci) * ny + cj] == Real(0.0)) { n_lit += rays[n]; }
+            }
+            EXPECT_EQ(fl[f], n_lit * w) << "face " << f << " at (" << fi[f] << "," << fj[f] << ") dir " << dir[f]
+                                        << " side " << side[f] << ", boxes of " << max_box;
+            // The west wall's east faces, which see the east wall's shadow beyond their reach.
+            if (dir[f] == 0 && side[f] < 0 && fi[f] == 12 && fl[f] < fg[f]) { ++n_wall_shaded; }
+        }
+        // Not vacuous: the top row of those faces (35 m up, 4 columns in y) has rays that land
+        // 8 columns away, in that shadow; the lower faces' rays land short of it.
+        EXPECT_EQ(n_wall_shaded, 4) << "boxes of " << max_box;
+    }
+}
+
+// The ground's shadow is followed only within the map's reach of its own column, so a sun
+// below erf.ibseb.sun_min_elev_deg gives the same shadow however the level is cut into
+// boxes and ranks. A 40 m wall across a periodic street (columns 30-31 of 10 m), the sun
+// in the east 10 degrees up, below the 20.7 degree floor of the 4 x 2 view rays: the
+// reach is 12 columns, the wall's shadow 227 m. Columns 18 to 29 are shaded (the wall is
+// within 12 columns of them); columns 7 to 17, whose ray would meet the wall farther
+// away, are sunlit, as on a rank whose map ends at the reach.
+TEST(IBSEBGroundViewShadow, GroundShadowKeepsToTheColumnsReach)
+{
+    using namespace amrex;
+    const int nx = 64, ny = 4;
+    const RealBox rb({0.0, 0.0, 0.0}, {640.0, 40.0, 80.0});
+    const Box dom(IntVect(0, 0, 0), IntVect(nx - 1, ny - 1, 7));
+    const Geometry geom(dom, rb, 0, {1, 1, 0});
+    BoxArray ba(dom);
+    ba.maxSize(IntVect(16, 4, 8));
+    const DistributionMapping dm(ba);
+    MultiFab blank(ba, dm, 1, 1);
+    fill_blanking(blank, geom, {{30, 31, 0, ny - 1, 3}});
+
+    IBSEBParams params;
+    params.enable = true;
+    params.sun_mode = "fixed";
+    params.sun_zenith_deg = 80.0;
+    params.sun_azimuth_deg = 90.0;
+    params.sun_min_elev_deg = 25.0;
+    params.view_n_az = 4;
+    params.view_n_el = 2;
+    IBFaceSet faces(params, 0);
+    faces.build(blank, geom);
+    faces.release_labels();
+    faces.compute_view_fractions();
+    ASSERT_EQ(faces.ray_map().reach_x, 12);
+    faces.compute_shortwave(Real(0.0));
+
+    BoxList bl2d = ba.boxList();
+    for (Box& b : bl2d) { b.setRange(2, 0); }
+    MultiFab shadow(BoxArray(std::move(bl2d)), dm, 1, 0);
+    shadow.setVal(-7.0);
+    faces.compute_ground_shadow(shadow);
+    int n_checked = 0;
+    for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+        FArrayBox h(mfi.validbox(), 1, The_Pinned_Arena());
+        Gpu::dtoh_memcpy(h.dataPtr(), shadow[mfi].dataPtr(), h.nBytes());
+        const auto a = h.const_array();
+        const Box& bx = mfi.validbox();
+        for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+            for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                const Real expect = (i >= 18 && i <= 31) ? Real(1.0) : Real(0.0);
+                EXPECT_EQ(a(i, j, 0), expect) << "column (" << i << "," << j << ")";
+                ++n_checked;
+            }
+        }
+    }
+    EXPECT_EQ(n_checked, nx * ny);
+}
+
+// A face set built again on other boxes casts its ground-shadow field on those boxes.
+// The same wall and sun as above; the set is built on one box, then built again on
+// boxes of 8 x 4. The second shadow must be the same columns 18 to 31. Before the field
+// was cleared with the ray map, it kept the first build's boxes and the second
+// compute_ground_shadow() stopped on its layout check.
+TEST(IBSEBGroundViewShadow, RebuiltSetCastsTheShadowOnItsNewBoxes)
+{
+    using namespace amrex;
+    const int nx = 64, ny = 4;
+    const RealBox rb({0.0, 0.0, 0.0}, {640.0, 40.0, 80.0});
+    const Box dom(IntVect(0, 0, 0), IntVect(nx - 1, ny - 1, 7));
+    const Geometry geom(dom, rb, 0, {1, 1, 0});
+
+    IBSEBParams params;
+    params.enable = true;
+    params.sun_mode = "fixed";
+    params.sun_zenith_deg = 80.0;
+    params.sun_azimuth_deg = 90.0;
+    params.sun_min_elev_deg = 25.0;
+    params.view_n_az = 4;
+    params.view_n_el = 2;
+    IBFaceSet faces(params, 0);
+
+    for (const int max_box : {64, 8}) {
+        BoxArray ba(dom);
+        ba.maxSize(IntVect(max_box, 4, 8));
+        const DistributionMapping dm(ba);
+        MultiFab blank(ba, dm, 1, 1);
+        fill_blanking(blank, geom, {{30, 31, 0, ny - 1, 3}});
+        faces.build(blank, geom);
+        faces.release_labels();
+        faces.compute_view_fractions();
+        ASSERT_EQ(faces.ray_map().reach_x, 12);
+        faces.compute_shortwave(Real(0.0));
+
+        BoxList bl2d = ba.boxList();
+        for (Box& b : bl2d) { b.setRange(2, 0); }
+        MultiFab shadow(BoxArray(std::move(bl2d)), dm, 1, 0);
+        shadow.setVal(-7.0);
+        faces.compute_ground_shadow(shadow);
+        int n_checked = 0;
+        for (MFIter mfi(shadow); mfi.isValid(); ++mfi) {
+            FArrayBox h(mfi.validbox(), 1, The_Pinned_Arena());
+            Gpu::dtoh_memcpy(h.dataPtr(), shadow[mfi].dataPtr(), h.nBytes());
+            const auto a = h.const_array();
+            const Box& bx = mfi.validbox();
+            for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); ++j) {
+                for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); ++i) {
+                    const Real expect = (i >= 18 && i <= 31) ? Real(1.0) : Real(0.0);
+                    EXPECT_EQ(a(i, j, 0), expect) << "column (" << i << "," << j << "), boxes of " << max_box;
+                    ++n_checked;
+                }
+            }
+        }
+        ParallelDescriptor::ReduceIntSum(n_checked);
+        EXPECT_EQ(n_checked, nx * ny) << "boxes of " << max_box;
+    }
 }

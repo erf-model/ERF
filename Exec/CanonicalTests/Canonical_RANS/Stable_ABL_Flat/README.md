@@ -51,3 +51,28 @@ The GABLS1 LES ensemble gives u* of 0.26 to 0.30 m/s, a jet of about 9.5
 m/s near 150 to 200 m and a boundary layer 150 to 200 m deep after 9 h;
 the ranges above bracket what a one-equation RANS on a 4 m grid should
 reproduce.
+
+## Long-tail stable mixing (`RANS_Stable_ABL_Flat_LongTail`)
+
+Files: `input_sounding_shear` (the GABLS1 sounding with the wind rising from
+8 m/s at 100 m to 14 m/s at 400 m, a shear of 0.02 1/s in the stratified
+layer, Ri about 0.9) and `check_long_tail.py`.
+
+The CTest runs 40 steps twice from `input_sounding_shear`, without
+(`erf.rans_long_tail_length = 0`) and with (`= 30`) the long-tail mixing,
+and plots `Kmv`, `Khv`, `diss`, `walldist`, `lt_N2` and `lt_shear`:
+
+```bash
+ctest -R RANS_Stable_ABL_Flat_LongTail
+python3 check_long_tail.py --lambda 30 <off plotfile> <on plotfile>
+```
+
+| check | target | tolerance |
+| --- | --- | --- |
+| `Kmv`, `Khv` against rho max(c_mu sqrt(k) l, K_m), rho max(c_mu' sqrt(k) l, K_h), K from the published form | 0 | 1e-9 relative, cell by cell (1e-5 in a single-precision build, `--rtol`) |
+| `lt_N2`, `lt_shear` with the option off | 0 | exact |
+| `lt_N2`, `lt_shear` against g/theta_ref dtheta/dz and dU/dz of the plotted profiles | 0 | 5 % (the closure saw the start-of-step state) |
+| cells where K_m (K_h) raises nu_t (nu_t') by more than 5 % to more than 0.01 m^2/s | >= 10 each | — |
+| the two runs differ | yes | — |
+
+g = 9.81 m/s^2 and theta_ref = 265 K are those of `inputs_stable`.

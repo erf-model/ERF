@@ -15,6 +15,7 @@
 #include <ERF_ForceRestoreLSMFields.H>
 #include <ERF_SEBLandMask.H>
 #include <ERF_SEBNestForcing.H>
+#include <ERF_SEBSurfaceAlbedo.H>
 #include <ERF_OrbCosZenith.H>
 #include <AMReX_Print.H>
 #include <AMReX_ParallelDescriptor.H>
@@ -88,6 +89,24 @@ void set_solar_state (TwoStreamParams& p, const RadChoice& rc,
     if (!fixed_tsi) { p.S0 = tsi_reference * static_cast<amrex::Real>(eccf); }
 }
 } // namespace
+
+void fill_two_stream_cos_zenith (MultiFab& cosz, const TwoStreamParams& params,
+                                 const MultiFab* lat_m, const MultiFab* lon_m)
+{
+    const bool has_latlon = (lat_m != nullptr) && (lon_m != nullptr);
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(cosz, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        const auto c = cosz.array(mfi);
+        const auto lat_arr = has_latlon ? lat_m->const_array(mfi) : Array4<const Real>{};
+        const auto lon_arr = has_latlon ? lon_m->const_array(mfi) : Array4<const Real>{};
+        ParallelFor(mfi.tilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            c(i, j, k) = two_stream_cos_zenith(i, j, params, has_latlon, &lat_arr, &lon_arr);
+        });
+    }
+}
 
 /**
  * The calendar sun of the two-stream model at a UTC epoch time: the calendar
@@ -194,6 +213,8 @@ TwoStreamRadiation::resize (int nlevs_max)
     m_sw_dir_sfc.resize(nlevs_max);
     m_lw_dn_sfc.resize(nlevs_max);
     m_cos_zenith.resize(nlevs_max);
+    m_solar_calday.resize(nlevs_max, 0.0);
+    m_solar_declin.resize(nlevs_max, 0.0);
     m_canopy.resize(nlevs_max);
     m_canopy_cosz.resize(nlevs_max);
     m_canopy_alb.resize(nlevs_max);
@@ -212,6 +233,9 @@ TwoStreamRadiation::resize (int nlevs_max)
     m_roof_step.resize(nlevs_max, -1);
     m_sweep_step.resize(nlevs_max, -1);
     m_shaded_step.resize(nlevs_max, -1);
+    m_ground_direct_factor.resize(nlevs_max);
+    m_factor_step.resize(nlevs_max, -1);
+    m_feeds_land.resize(nlevs_max, 0);
     m_has_cover.resize(nlevs_max, 0);
     m_water_message.resize(nlevs_max, -1);
     m_canopy_epoch_time.resize(nlevs_max, 0.0);
@@ -228,11 +252,13 @@ TwoStreamRadiation::define_level (int lev,
                                   const BoxArray& ba,
                                   const Box& domain,
                                   bool supply_land_forcing,
-                                  bool split_shortwave_for_slm)
+                                  bool retain_direct_shortwave,
+                                  bool ground_shading)
 {
     if (!rad_choice.enabled) { return; }
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!split_shortwave_for_slm || supply_land_forcing,
-        "SLM shortwave partition requires land-model radiation forcing");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!retain_direct_shortwave || supply_land_forcing || ground_shading,
+        "Two-stream direct-shortwave retention requires land-model radiation forcing or the "
+        "force-restore ground's topographic correction (ground_shading)");
     m_rad = &rad_choice;
     m_rdOcp = rdOcp;
 
@@ -249,7 +275,6 @@ TwoStreamRadiation::define_level (int lev,
     // level 0 for every radiation model when its grids are built (ERF::check_rad_level_grids,
     // called just before this), so here it is only asserted.
     AMREX_ASSERT(lev > 0 || rad_boxes_span_column(ba, domain));
-    amrex::ignore_unused(ba, domain);
 
     // The surface property fields the sweep falls back on, one ghost cell in x and y. With
     // the force-restore balance on, the ground is the balance's (ForceRestoreLand, which ERF
@@ -277,14 +302,17 @@ TwoStreamRadiation::define_level (int lev,
     // drifts out of step with the sweep -- would hand the land model a 0 K sky that its
     // first-land-step check (NOAHMP::Advance_With_State) accepts. The sentinel is what
     // that check looks for.
-    if (supply_land_forcing) {
+    // The ground's topographic correction reads the same fields (TopographicShading's raw
+    // forcing); only a land-surface model is handed them (m_feeds_land).
+    m_feeds_land[lev] = supply_land_forcing ? 1 : 0;
+    if (supply_land_forcing || ground_shading) {
         m_sw_dn_sfc[lev]  = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
         m_lw_dn_sfc[lev]  = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
         m_cos_zenith[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
         m_sw_dn_sfc[lev]->setVal(lsm_undefined);
         m_lw_dn_sfc[lev]->setVal(lsm_undefined);
         m_cos_zenith[lev]->setVal(lsm_undefined);
-        if (split_shortwave_for_slm) {
+        if (retain_direct_shortwave) {
             m_sw_dir_sfc[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
             m_sw_dir_sfc[lev]->setVal(lsm_undefined);
         } else {
@@ -318,9 +346,25 @@ TwoStreamRadiation::define_level (int lev,
     m_sweep_step[lev] = -1;
     m_shaded_step[lev] = -1;
     m_has_cover[lev] = 0;
+    // The topographic correction on the ground: the absorbed beam the sweep writes and the
+    // direct factor, on a level that sweeps its own columns, with the ground taking the
+    // sweep's shortwave and the shortwave on (as set_building_cover keeps the beam). A level
+    // whose radiation comes from its parent has no sweep and no beam; its ground, if it has
+    // a balance, takes its parent's downwelling, which ERF refuses with the correction.
+    m_factor_step[lev] = -1;
+    m_ground_direct_factor[lev].reset();
+    if (ground_shading && rad_choice.seb_enable && rad_choice.seb_use_radiation_fluxes &&
+        rad_choice.sw_enabled && rad_boxes_span_column(ba, domain)) {
+        m_sw_beam_sfc[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
+        m_sw_beam_sfc[lev]->setVal(0.0);
+        m_ground_direct_factor[lev] = std::make_unique<MultiFab>(ba2d, dm, 1, 0);
+        m_ground_direct_factor[lev]->setVal(1.0);
+    }
     // The level may have new grids: look at its land mask again.
     m_water_message[lev] = -1;
     m_canopy_epoch_time[lev] = 0.0;
+    m_solar_calday[lev] = 0.0;
+    m_solar_declin[lev] = 0.0;
     m_flux_diag[lev] = FluxDiag{};
 }
 
@@ -329,7 +373,7 @@ TwoStreamRadiation::balance_on_nest (int lev, const BoxArray& ba, const Box& dom
 {
     return lev > 0 && m_land != nullptr && m_land->seb_prognostic_active() &&
            !rad_boxes_span_column(ba, dom) && rad_boxes_on_ground(ba, dom) &&
-           !has_building_cover(lev) && !supplies_land_forcing(lev);
+           !has_building_cover(lev) && m_feeds_land[lev] == 0;
 }
 
 void
@@ -447,7 +491,8 @@ TwoStreamRadiation::set_building_cover (int lev, const MultiFab& blanking, const
         m_sw_beam_sfc[lev]->setVal(0.0);
     } else {
         m_ground_shadow[lev].reset();
-        m_sw_beam_sfc[lev].reset();
+        // The topographic correction keeps its beam (define_level).
+        if (!shades_ground(lev)) { m_sw_beam_sfc[lev].reset(); }
     }
     // What the walls send to the ground, only where the ground takes the shadow and the
     // longwave is on: the shortwave and the longwave terms are taken together or not at all.
@@ -600,6 +645,20 @@ write_slm_shortwave_plane (const MultiFab& sw2d, const MultiFab& beam2d,
             if (have_fn) { fn(i, j, k) = diffuse_nir; }
         });
     }
+}
+
+void
+TwoStreamRadiation::set_ground_direct_factor (int lev, const MultiFab& src, int comp)
+{
+    if (!shades_ground(lev)) { return; }
+    MultiFab& dst = *m_ground_direct_factor[lev];
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(src.boxArray() == dst.boxArray() &&
+                                     src.DistributionMap() == dst.DistributionMap() &&
+                                     comp >= 0 && comp < src.nComp(),
+        "TwoStreamRadiation::set_ground_direct_factor: the topographic correction's fields of "
+        "level " + std::to_string(lev) + " are laid out differently from the ground's");
+    MultiFab::Copy(dst, src, comp, 0, 1, 0);
+    m_factor_step[lev] = m_sweep_step[lev];
 }
 
 void
@@ -863,7 +922,20 @@ TwoStreamRadiation::advance (int lev,
     // incident SW at the top (SW_TOA) is a domain mean formed by the sweep,
     // since with a calendar sun it varies across the columns.
     TwoStreamParams ts_params = make_two_stream_params(rad_choice, m_rdOcp);
-    if (do_sweep) { set_solar_state(ts_params, rad_choice, m_orbit, epoch_time, have_datetime, lev, nstep); }
+    if (do_sweep) {
+        set_solar_state(ts_params, rad_choice, m_orbit, epoch_time, have_datetime, lev, nstep);
+        m_solar_calday[lev] = ts_params.calday;
+        m_solar_declin[lev] = ts_params.declin;
+    }
+    // The sun of the ground's direct albedo (erf.radiation.seb_albedo_sun_angle), before
+    // fill_forcing forms it: on a level that sweeps the sweep's, on a nest that of its own
+    // columns. The call after the dycore finds it kept.
+    if (call_site != "post_dycore" && land_on() && m_land->cos_zenith_field(lev) != nullptr) {
+        if (on_nest) {
+            set_solar_state(ts_params, rad_choice, m_orbit, epoch_time, have_datetime, lev, nstep);
+        }
+        fill_two_stream_cos_zenith(*m_land->cos_zenith_field(lev), ts_params, lat_m, lon_m);
+    }
 
         // Host-side storage for reduction results (will be set by device-side reduction)
         amrex::Real max_heating_global = 0.0;
@@ -975,7 +1047,17 @@ TwoStreamRadiation::advance (int lev,
                 radiation_inputs[2] && radiation_inputs[3] && radiation_inputs[4] && radiation_inputs[5];
             Array4<const amrex::Real> slm_alb_dir_vis_arr, slm_alb_dir_nir_arr;
             Array4<const amrex::Real> slm_alb_dif_vis_arr, slm_alb_dif_nir_arr;
-            if (slm_albedo_split) {
+            // The ground's own direct and diffuse albedos (erf.radiation.seb_albedo_sun_angle),
+            // each one broadband value: in the visible arguments, without near-infrared ones
+            // (resolve_two_stream_surface_albedos). ForceRestoreLand::fill_forcing refuses the
+            // option when a land-surface model supplies the albedo.
+            const MultiFab* const alb_dir_lev = land_on() ? m_land->direct_albedo_field(lev) : nullptr;
+            const bool albedo_split = slm_albedo_split || alb_dir_lev != nullptr;
+            const bool band_split = slm_albedo_split && alb_dir_lev == nullptr;
+            if (alb_dir_lev != nullptr) {
+                slm_alb_dir_vis_arr = alb_dir_lev->const_array(mfi);
+                slm_alb_dif_vis_arr = alb_sw_lev->const_array(mfi);
+            } else if (slm_albedo_split) {
                 slm_alb_dir_vis_arr = radiation_inputs[2]->const_array(mfi);
                 slm_alb_dir_nir_arr = radiation_inputs[3]->const_array(mfi);
                 slm_alb_dif_vis_arr = radiation_inputs[4]->const_array(mfi);
@@ -1138,7 +1220,7 @@ TwoStreamRadiation::advance (int lev,
             // absorbed beam at the ground, which the update after the dycore takes off
             // the shaded open ground.
             const bool cover = has_building_cover(lev);
-            const bool keep_beam = cover && sw_flux_from_rad && m_sw_beam_sfc[lev];
+            const bool keep_beam = (cover || shades_ground(lev)) && sw_flux_from_rad && m_sw_beam_sfc[lev];
             Array4<const int> solid_arr;
             Array4<amrex::Real> sw_beam_out;
             int k_solid_top = bx.smallEnd(2) - 1;   // the solid cells are kept up to here
@@ -1274,10 +1356,10 @@ TwoStreamRadiation::advance (int lev,
                         &cos_zenith_col,
                         keep_beam ? &sw_beam_clear : nullptr,
                         roof_ptr,
-                        slm_albedo_split ? &slm_alb_dir_vis_arr : nullptr,
-                        slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
-                        slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
-                        slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                        albedo_split ? &slm_alb_dir_vis_arr : nullptr,
+                        band_split ? &slm_alb_dir_nir_arr : nullptr,
+                        albedo_split ? &slm_alb_dif_vis_arr : nullptr,
+                        band_split ? &slm_alb_dif_nir_arr : nullptr);
 
                     const amrex::Real beam_clear = (supply_split && sw_on && cos_zenith_col > 0.0)
                         ? scratch_arr(i, j, bx.smallEnd(2), TwoStreamScratch::F_DIR) : 0.0;
@@ -1329,10 +1411,10 @@ TwoStreamRadiation::advance (int lev,
                             nullptr,
                             keep_beam ? &sw_beam_cloudy : nullptr,
                             roof_ptr,
-                            slm_albedo_split ? &slm_alb_dir_vis_arr : nullptr,
-                            slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
-                            slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
-                            slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                            albedo_split ? &slm_alb_dir_vis_arr : nullptr,
+                            band_split ? &slm_alb_dir_nir_arr : nullptr,
+                            albedo_split ? &slm_alb_dif_vis_arr : nullptr,
+                            band_split ? &slm_alb_dif_nir_arr : nullptr);
 
                         // Blend clear-sky and cloudy-column results
                         sw_flux_col = (1.0 - cloud_fraction) * sw_flux_clear +
@@ -1445,10 +1527,10 @@ TwoStreamRadiation::advance (int lev,
                     if (keep_ground) {
                         const TwoStreamSurfaceAlbedos ground_albedos = resolve_two_stream_surface_albedos(
                             i, j, &hetero_alb_sw_arr, ts_params, has_hetero_alb_sw,
-                            slm_albedo_split ? &slm_alb_dir_vis_arr : nullptr,
-                            slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
-                            slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
-                            slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                            albedo_split ? &slm_alb_dir_vis_arr : nullptr,
+                            band_split ? &slm_alb_dir_nir_arr : nullptr,
+                            albedo_split ? &slm_alb_dif_vis_arr : nullptr,
+                            band_split ? &slm_alb_dif_nir_arr : nullptr);
                         ground_keep_out(i, j, 0, 0) = rad_flux_clear_arr(i, j, bx.smallEnd(2), 3);
                         ground_keep_out(i, j, 0, 1) = amrex::Real(1.0) - ground_albedos.diffuse;
                         ground_keep_out(i, j, 0, 2) = resolve_surface_emissivity_lw(i, j, &hetero_emiss_lw_arr, ts_params,
@@ -1469,10 +1551,10 @@ TwoStreamRadiation::advance (int lev,
                         } else {
                             const TwoStreamSurfaceAlbedos ground_albedos = resolve_two_stream_surface_albedos(
                                 i, j, &hetero_alb_sw_arr, ts_params, has_hetero_alb_sw,
-                                slm_albedo_split ? &slm_alb_dir_vis_arr : nullptr,
-                                slm_albedo_split ? &slm_alb_dir_nir_arr : nullptr,
-                                slm_albedo_split ? &slm_alb_dif_vis_arr : nullptr,
-                                slm_albedo_split ? &slm_alb_dif_nir_arr : nullptr);
+                                albedo_split ? &slm_alb_dir_vis_arr : nullptr,
+                                band_split ? &slm_alb_dir_nir_arr : nullptr,
+                                albedo_split ? &slm_alb_dif_vis_arr : nullptr,
+                                band_split ? &slm_alb_dif_nir_arr : nullptr);
                             canopy_alb_out(i, j, 0, 0) = ground_albedos.direct;
                             canopy_alb_out(i, j, 0, 1) = amrex::Real(0.0);
                         }
@@ -1566,6 +1648,10 @@ TwoStreamRadiation::advance (int lev,
                                    ? radiation_inputs[2]->const_array(mfi) : m_land->albedo_field(lev)->const_array(mfi);
                     const auto emis = (radiation_inputs.size() > 1 && radiation_inputs[1])
                                     ? radiation_inputs[1]->const_array(mfi) : m_land->emissivity_field(lev)->const_array(mfi);
+                    // With erf.radiation.seb_albedo_sun_angle, the beam's own albedo
+                    const MultiFab* const alb_dir_mf = m_land->direct_albedo_field(lev);
+                    const bool split_albedo = alb_dir_mf != nullptr;
+                    const auto alb_beam = split_albedo ? alb_dir_mf->const_array(mfi) : Array4<const amrex::Real>{};
                     // The skin likewise: a surface model's where it gives one (the balance then
                     // does not advance the level's own). Over water the balance does not run, and
                     // the sweep would take the surface layer's temperature there; the nest takes
@@ -1579,14 +1665,14 @@ TwoStreamRadiation::advance (int lev,
                     nest_ops.eval(xy_box, nest_data,
                         [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept -> NestTuple {
                             // The same albedo and emissivity the sweep would give this column.
-                            const amrex::Real alb_dir = resolve_surface_albedo_sw(i, j, &alb, ts_params, true);
-                            const amrex::Real alb_dif =
-                                resolve_surface_albedo_sw_diffuse(alb_dir, ts_params.surface_albedo_sw_diffuse);
+                            const TwoStreamSurfaceAlbedos albedos = resolve_two_stream_surface_albedos(
+                                i, j, &alb, ts_params, true, split_albedo ? &alb_beam : nullptr, nullptr,
+                                split_albedo ? &alb : nullptr, nullptr);
                             const amrex::Real eps = resolve_surface_emissivity_lw(i, j, &emis, ts_params, true);
                             amrex::Real sw_net = 0.0;
                             amrex::Real lw_net = 0.0;
                             seb_nest_net_radiation(down(i, j, 0, ForceRestoreLand::SFC_DOWN_BEAM), down(i, j, 0, ForceRestoreLand::SFC_DOWN_DIFFUSE),
-                                                   down(i, j, 0, ForceRestoreLand::SFC_DOWN_LW), alb_dir, alb_dif, eps,
+                                                   down(i, j, 0, ForceRestoreLand::SFC_DOWN_LW), albedos.direct, albedos.diffuse, eps,
                                                    t_s(i, j, 0), sigma, sw_net, lw_net);
                             if (do_sw) { sw_out(i, j, 0) = sw_net; }
                             if (do_lw) { lw_out(i, j, 0) = lw_net; }
@@ -1638,10 +1724,27 @@ TwoStreamRadiation::advance (int lev,
         // stamps say so. Once per sweep, so a second call cannot take the beam twice. The
         // call before the dycore sees the sweep's own values, which only its residual
         // diagnostic reads.
+        //
+        // The topographic correction (erf.topo_shading, erf.slope_rad; shades_ground()) takes
+        // (1 - F) of the same absorbed beam off every column, with F the direct factor of this
+        // sweep that ERF::advance_radiation set (0 in the terrain's shadow, the slope's
+        // incidence over the flat one with erf.slope_rad). In a building's shadow F is 0:
+        // the beam goes once. The sweep itself, its heating and its upward fluxes, does not
+        // change: the correction is the ground's only. Between the sweep and this update the
+        // ground's net shortwave holds the flat value, as it does for the building shadow.
         const bool cover_seb = seb_active && has_building_cover(lev);
-        if (cover_seb && call_site == "post_dycore") {
-            const bool take_beam = sw_flux_from_rad && m_ground_shadow[lev] && m_flux_diag[lev].valid &&
+        const bool shade_seb = seb_active && shades_ground(lev);
+        if ((cover_seb || shade_seb) && call_site == "post_dycore") {
+            const bool take_beam = cover_seb && sw_flux_from_rad && m_ground_shadow[lev] && m_flux_diag[lev].valid &&
                                    m_shaded_step[lev] != m_sweep_step[lev];
+            const bool take_terrain = shade_seb && sw_flux_from_rad && m_sw_beam_sfc[lev] && m_flux_diag[lev].valid &&
+                                      m_shaded_step[lev] != m_sweep_step[lev];
+            if (take_terrain) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_factor_step[lev] == m_sweep_step[lev],
+                    "TwoStreamRadiation: the topographic correction's direct factor on level " + std::to_string(lev) +
+                    " is of step " + std::to_string(m_factor_step[lev]) + ", its sweep of step " +
+                    std::to_string(m_sweep_step[lev]) + "; ERF::advance_radiation must give it after the sweep");
+            }
             if (take_beam) {
                 AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_shadow_step[lev] == m_sweep_step[lev],
                     "TwoStreamRadiation: the ground's shadow on level " + std::to_string(lev) + " is of step " +
@@ -1660,6 +1763,13 @@ TwoStreamRadiation::advance (int lev,
                     std::to_string(m_walls_step[lev]) + ", its sweep of step " + std::to_string(m_sweep_step[lev]) +
                     "; the immersed-boundary balance must give it between the sweep and the update (ERF::Advance())");
             }
+            // With two ground albedos (erf.radiation.seb_albedo_sun_angle) the shortwave down
+            // cannot be read back from the net, so the canopy takes the sum of the stored beam
+            // and diffuse light (ForceRestoreLand::seb_surface_moisture): keep both in step with
+            // the net. No nest reads them here: neither correction runs with a nest's balance.
+            MultiFab* const down_mf =
+                (m_land->direct_albedo_field(lev) != nullptr && m_land->surface_downwelling(lev) != nullptr)
+                ? m_land->nest_downwelling(lev) : nullptr;
             // Pointwise in (i, j), in place, on the level's 2D grids: the tiles partition them.
 #ifdef _OPENMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -1667,15 +1777,21 @@ TwoStreamRadiation::advance (int lev,
             for (MFIter mfi(*m_land->sw_net_field(lev), TilingIfNotGPU()); mfi.isValid(); ++mfi) {
                 const Box xy_box = makeSlab(mfi.tilebox(), 2, 0);
                 const auto sw = m_land->sw_net_field(lev)->array(mfi);
-                const auto foot = m_footprint[lev]->const_array(mfi);
+                const auto foot = cover_seb ? m_footprint[lev]->const_array(mfi) : Array4<const Real>{};
                 const auto shadow = take_beam ? m_ground_shadow[lev]->const_array(mfi) : Array4<const Real>{};
-                const auto beam = take_beam ? m_sw_beam_sfc[lev]->const_array(mfi) : Array4<const Real>{};
+                const auto beam = (take_beam || take_terrain) ? m_sw_beam_sfc[lev]->const_array(mfi) : Array4<const Real>{};
+                const auto factor = take_terrain ? m_ground_direct_factor[lev]->const_array(mfi) : Array4<const Real>{};
                 const auto walls = take_walls ? m_ground_walls[lev]->const_array(mfi) : Array4<const Real>{};
                 const auto keep = take_walls ? m_ground_keep[lev]->const_array(mfi) : Array4<const Real>{};
                 const auto lw = take_walls ? m_land->lw_net_field(lev)->array(mfi) : Array4<Real>{};
+                const auto down = down_mf ? down_mf->array(mfi) : Array4<Real>{};
                 ParallelFor(xy_box, [=] AMREX_GPU_DEVICE (int i, int j, int) noexcept {
-                    if (foot(i, j, 0) > Real(0.5)) {
+                    if (cover_seb && foot(i, j, 0) > Real(0.5)) {
                         sw(i, j, 0) = 0.0;
+                        if (down) {
+                            down(i, j, 0, ForceRestoreLand::SFC_DOWN_BEAM) = 0.0;
+                            down(i, j, 0, ForceRestoreLand::SFC_DOWN_DIFFUSE) = 0.0;
+                        }
                         return;
                     }
                     if (take_walls) {
@@ -1684,13 +1800,22 @@ TwoStreamRadiation::advance (int lev,
                             keep(i, j, 0, 0), keep(i, j, 0, 1), keep(i, j, 0, 2));
                         sw(i, j, 0) += t.d_sw;
                         lw(i, j, 0) += t.d_lw;
+                        if (down) {
+                            down(i, j, 0, ForceRestoreLand::SFC_DOWN_DIFFUSE) = seb_diffuse_down_with_walls(
+                                down(i, j, 0, ForceRestoreLand::SFC_DOWN_DIFFUSE), t.d_sw, keep(i, j, 0, 1));
+                        }
                     }
-                    if (take_beam && shadow(i, j, 0) > Real(0.5)) {
-                        sw(i, j, 0) -= beam(i, j, 0);
+                    // The share of the beam that stays: none in a building's shadow, else the
+                    // topographic factor (1 without the correction).
+                    const Real f = (take_beam && shadow(i, j, 0) > Real(0.5)) ? Real(0.0)
+                                 : (take_terrain ? factor(i, j, 0) : Real(1.0));
+                    if (f != Real(1.0)) {
+                        sw(i, j, 0) += (f - Real(1.0)) * beam(i, j, 0);
+                        if (down) { down(i, j, 0, ForceRestoreLand::SFC_DOWN_BEAM) *= f; }
                     }
                 });
             }
-            if (take_beam) { m_shaded_step[lev] = m_sweep_step[lev]; }
+            if (take_beam || take_terrain) { m_shaded_step[lev] = m_sweep_step[lev]; }
         }
         // From the level's first update after a sweep on, the net shortwave is the balance's.
         if (seb_active && call_site == "post_dycore" && m_flux_diag[lev].valid) { m_land->mark_updated(lev); }

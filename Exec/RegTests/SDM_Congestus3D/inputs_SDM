@@ -63,6 +63,10 @@ super_droplets_moisture.coalescence_kernel = "Halls"
 super_droplets_moisture.aerosols = NH4HSO4
 super_droplets_moisture.num_initializations = 2
 super_droplets_moisture.density_scaling = true
+# Optional near-wall MAC velocity interpolation and trajectory time integration:
+# super_droplets_moisture.wall_normal_interp     = "linear"       # linear | lagrange_3node_noslip | lagrange_3node_onesided | divfree_consistent
+# super_droplets_moisture.wall_tangential_interp = "ext_dir"      # ext_dir | foextrap | reflect_odd | divfree_noslip
+# super_droplets_moisture.advection_integrator   = "forward_euler" # forward_euler | rk2
 
 super_droplets_moisture.0.initial_aerosol_distribution_type_NH4HSO4 = "radius_log_normal"
 super_droplets_moisture.0.initial_aerosol_mean_radius_NH4HSO4 = 30.0e-9 # m

@@ -30,7 +30,9 @@
  * - Net phase change (B00 Eqs. 8a-b), freezing minus melting [kg/m^2/s]:
  *     F_sw = (1 - p_ng)(F_sf - F_sm),  F_pw = (1 - p_ng)(F_pf - F_pm).
  *   B00 writes the snow fraction p_nc; the snow layer here holds one fraction, p_ng of
- *   Douville et al. (1995) Eq. (7) (ERF_ForceRestoreSnow.H), which is used in its place.
+ *   Douville et al. (1995) Eq. (7) (ERF_ForceRestoreSnow.H), which is used in its place,
+ *   formed from the snow at the start of the step (before the snow step), as the balance's
+ *   heat capacity and albedo are.
  * - Rates (B00 Eqs. 9a-b, 10a-b), with T_f = 273.16 K and tau_i = 3300 s:
  *     F_sf = (1/tau_i) min[K_s eps_sf max(0, T_f - T_s) / (C_I L_f), rho_w d_s (q_s - w_min)],
  *     F_sm = (1/tau_i) min[K_s eps_sm max(0, T_s - T_f) / (C_I L_f), rho_w d_s w_sf],
@@ -307,7 +309,8 @@ amrex::Real force_restore_soil_ice_layer (amrex::Real& t, amrex::Real& w_liq, am
  * @param[in,out] q_deep column liquid water content [m^3/m^3]
  * @param[in,out] w_sf   surface layer ice content [m^3/m^3]
  * @param[in,out] w_pf   deep layer ice content [m^3/m^3]
- * @param[in]     w_n    snow water equivalent [kg/m^2]; 0 without the snow layer
+ * @param[in]     w_n    snow water equivalent [kg/m^2] at the start of the step; 0 without
+ *                       the snow layer
  * @param[in]     veg    vegetation fraction of the column [-]; 0 on bare ground
  * @param[in]     c_t    heat capacity of the surface C_T [J/m^2/K] the balance used in this
  *                       step (B00 Eq. 1): prm.c_s, or with the snow in it that of

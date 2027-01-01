@@ -4,13 +4,14 @@
 #define ERF_EDDY_VISCOSITY_H_
 
 #include "AMReX_BCRec.H"
-#include "ERF_SurfaceLayer.H"
 #include "ERF_DataStruct.H"
 #include "ERF_IndexDefines.H"
 #include "ERF_NumericalConstants.H"
 #include "ERF_EOS.H"
 #include "ERF_EB.H"
 
+// Defined in BoundaryConditions/ERF_SurfaceLayer.H; only a pointer to it is used here
+class SurfaceLayer;
 namespace mynnedmf { class MYNNEDMFState; }
 
 /** Compute turbulent viscosity and related flux fields for the configured turbulence model. */

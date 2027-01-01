@@ -72,6 +72,7 @@ In addition to this documentation, there is API documentation for ERF generated 
    :maxdepth: 1
 
    CloudChamber.rst
+   HITAnelastic.rst
    Hurricanes.rst
    theory/WindFarmModels.rst
    theory/FireCoupling.rst

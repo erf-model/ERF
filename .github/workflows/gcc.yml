@@ -176,10 +176,11 @@ jobs:
         ctest -L sbm --output-on-failure --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build
 
-    - name: Run Auxiliary Integration Tests
+    - name: Run Auxiliary, Immersed Forcing, and Cloud Optics Integration Tests
       if: matrix.particles == 'OFF' && matrix.particles_precision == 'DOUBLE' && matrix.mesh_precision == 'DOUBLE'
       run: |
         ctest -L auxiliary --output-on-failure --no-tests=error
+        ctest -L '^(immersed-forcing|cloud_optics)$' --output-on-failure --no-tests=error
       working-directory: ${{runner.workspace}}/ERF/build
 
     # Keep the existing DOUBLE unit/regression coverage and add focused SINGLE

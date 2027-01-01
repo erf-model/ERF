@@ -2,7 +2,7 @@
 ! Exec/RegTests/NoahMP_Ideal/namelist.erf, with a land setup file for each level
 ! (make_land_files.py), a 60 s land step, so that the land model follows the six-hour day as
 ! closely as the force-restore balance does (that one steps with ERF), and Jarvis stomata
-! (CANOPY_STOMATAL_RESISTANCE_OPTION = 2), the canopy resistance the balance uses; Noah-MP's
+! (CANOPY_STOMATAL_RESISTANCE_OPTION = 2), the canopy resistance the balance uses by default; Noah-MP's
 ! default Ball-Berry (1) transpires much less here (README.md).
 &NOAHLSM_OFFLINE
 

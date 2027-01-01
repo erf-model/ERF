@@ -89,6 +89,16 @@ void fill_lat_lon (MultiFab& lat, MultiFab& lon)
     }
 }
 
+void fill_building_wall (MultiFab& building, int wall_i, Real height)
+{
+    for (MFIter mfi(building); mfi.isValid(); ++mfi) {
+        auto b = building.array(mfi);
+        ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+            b(i,j,k) = i == wall_i ? height : Real(0);
+        });
+    }
+}
+
 void copy_surface_plane (MultiFab& surface, const MultiFab& soil)
 {
     for (MFIter mfi(surface); mfi.isValid(); ++mfi) {
@@ -130,7 +140,133 @@ TEST(TopographicShading, FlatGroundAndRepeatedApplicationPreserveForcing)
     MultiFab::Subtract(out,*c.topo.raw(0),0,0,T::NRad,0);
     for (int n=0;n<T::NRad;++n) { EXPECT_NEAR(out.norm0(n),0,tol); }
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->min(T::DirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
+}
+
+TEST(TopographicShading, TwoStreamAdapterPartitionsDirectAndDiffuseForcing)
+{
+    TerrainCase c;
+    c.choice.topo_shading = false;
+    c.choice.slope_rad = false;
+    // Exercise the active immersed-building path on flat, zero-height
+    // geometry: it must be exact parity with the uncorrected TwoStream flux.
+    c.choice.if_building_shading = true;
+    c.terrain(0); c.initialize();
+    MultiFab sw(c.ba,c.dm,1,0), direct(c.ba,c.dm,1,0), lw(c.ba,c.dm,1,0), mu(c.ba,c.dm,1,0);
+    sw.setVal(400); direct.setVal(300); lw.setVal(350); mu.setVal(c.choice.fixed_mu);
+    c.topo.set_raw_from_two_stream(0,sw,direct,lw,mu,Real(0.25));
+    EXPECT_EQ(c.topo.raw(0)->min(T::Shortwave),400);
+    EXPECT_EQ(c.topo.raw(0)->min(T::DirectVis),75);
+    EXPECT_EQ(c.topo.raw(0)->min(T::DirectNir),225);
+    EXPECT_EQ(c.topo.raw(0)->min(T::DiffuseVis),25);
+    EXPECT_EQ(c.topo.raw(0)->min(T::DiffuseNir),75);
+    EXPECT_EQ(c.topo.raw(0)->min(T::Longwave),350);
+
+    MultiFab out(c.ba,c.dm,T::NRad,0);
+    Vector<std::unique_ptr<MultiFab>> aliases;
+    Vector<MultiFab*> fields;
+    for (int n=0; n<T::NRad; ++n) {
+        aliases.push_back(std::make_unique<MultiFab>(out,make_alias,n,1));
+        fields.push_back(aliases.back().get());
+    }
+    c.topo.apply(0,c.choice,fields);
+    EXPECT_NEAR(out.min(T::Shortwave),400,tol);
+    EXPECT_NEAR(out.max(T::DirectVis),75,tol);
+    EXPECT_NEAR(out.max(T::DirectNir),225,tol);
+    EXPECT_NEAR(out.min(T::DiffuseVis),25,tol);
+    EXPECT_NEAR(out.min(T::DiffuseNir),75,tol);
+    EXPECT_NEAR(out.min(T::Longwave),350,tol);
+}
+
+TEST(TopographicShading, ShadowMaskCadenceUsesPhysicalTime)
+{
+    TerrainCase c;
+    c.terrain(0); c.initialize();
+    EXPECT_TRUE(c.topo.shadows_need_update(0,0,60,true));
+    c.topo.mark_shadows_updated(0,0,true);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,59.999,60,true));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,60,60,true));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,1,0,true));
+    EXPECT_TRUE(c.topo.shadows_need_update(0,-1,60,true));
+}
+
+TEST(TopographicShading, DaylightTransitionRefreshesHeldMaskImmediately)
+{
+    TerrainCase c;
+    c.choice.slope_rad = false;
+    c.terrain(1); c.initialize();
+    // The nighttime sweep stores an empty mask.  Its interval has not elapsed
+    // when the direct beam appears, so this specifically catches a stale
+    // nighttime mask being used after sunrise.
+    c.topo.raw(0)->setVal(Real(0),T::CosZen,1);
+    c.topo.apply(0,c.choice,{},true);
+    c.topo.mark_shadows_updated(0,0,false);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,1,60,false));
+    c.topo.raw(0)->setVal(c.choice.fixed_mu,T::CosZen,1);
+    EXPECT_TRUE(c.topo.shadows_need_update(0,1,60,true));
+    c.topo.apply(0,c.choice,{},true);
+    c.topo.mark_shadows_updated(0,1,true);
+    EXPECT_FALSE(c.topo.shadows_need_update(0,2,60,true));
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),1);
+}
+
+TEST(TopographicShading, ScheduledRefreshRetracesHeldShadowMask)
+{
+    TerrainCase c;
+    c.choice.slope_rad = false;
+    c.terrain(1); c.initialize();
+    c.topo.apply(0,c.choice,{},true);
+    c.topo.mark_shadows_updated(0,0,true);
+    // The ridge to the east shadows i=5.  Reverse the sun after caching that
+    // mask: before the one-second interval expires it must be held, and at
+    // the interval it must be retraced in the new direction.
+    c.choice.fixed_azimuth = 270;
+    const bool held_update = c.topo.shadows_need_update(0,Real(0.5),Real(1),true);
+    EXPECT_FALSE(held_update);
+    c.topo.apply(0,c.choice,{},held_update);
+    check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
+        if (i == 5) { EXPECT_EQ(a(i,j,0,T::Shadow),1); }
+    });
+    const bool refresh = c.topo.shadows_need_update(0,Real(1),Real(1),true);
+    EXPECT_TRUE(refresh);
+    c.topo.apply(0,c.choice,{},refresh);
+    if (refresh) { c.topo.mark_shadows_updated(0,1,true); }
+    check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
+        if (i == 5) { EXPECT_EQ(a(i,j,0,T::Shadow),0); }
+    });
+}
+
+TEST(TopographicShading, HeldMaskUsesCurrentTwoStreamForcing)
+{
+    TerrainCase c;
+    c.choice.slope_rad = false;
+    c.terrain(1); c.initialize();
+    c.topo.apply(0,c.choice,{},true);
+    c.topo.mark_shadows_updated(0,0,true);
+
+    // New radiation arrives before the next ray search.  The held terrain
+    // mask must attenuate its direct part, while its diffuse SW and LW pass
+    // through unchanged.
+    c.topo.raw(0)->setVal(Real(200),T::Shortwave,1);
+    c.topo.raw(0)->setVal(Real(50),T::DirectVis,1);
+    c.topo.raw(0)->setVal(Real(100),T::DirectNir,1);
+    c.topo.raw(0)->setVal(Real(20),T::DiffuseVis,1);
+    c.topo.raw(0)->setVal(Real(30),T::DiffuseNir,1);
+    c.topo.raw(0)->setVal(Real(360),T::Longwave,1);
+    MultiFab sw(c.ba,c.dm,1,0), direct(c.ba,c.dm,1,0), diffuse(c.ba,c.dm,1,0), lw(c.ba,c.dm,1,0);
+    c.topo.apply(0,c.choice,{nullptr,&sw,&direct,nullptr,&diffuse,nullptr,&lw},false);
+    check_cells(sw, [] (const auto& a, int i, int j) {
+        if (i >= 5 && i <= 8) { EXPECT_EQ(a(i,j,0),50); }
+        else { EXPECT_EQ(a(i,j,0),200); }
+    });
+    check_cells(direct, [] (const auto& a, int i, int j) {
+        if (i >= 5 && i <= 8) { EXPECT_EQ(a(i,j,0),0); }
+        else { EXPECT_EQ(a(i,j,0),50); }
+    });
+    EXPECT_EQ(diffuse.min(0),20);
+    EXPECT_EQ(diffuse.max(0),20);
+    EXPECT_EQ(lw.min(0),360);
+    EXPECT_EQ(lw.max(0),360);
 }
 
 TEST(TopographicShading, RidgeShadowsAcrossBoxesAndPreservesDiffuse)
@@ -167,6 +303,19 @@ TEST(TopographicShading, SlopeUsesPhysicalMapFactors)
     EXPECT_NEAR(sw.min(0),100+300*factor,tol);
 }
 
+TEST(TopographicShading, SlopeCanIncreaseDirectForcingOnSunFacingTerrain)
+{
+    TerrainCase c;
+    c.choice.topo_shading = false;
+    c.terrain(2); c.initialize();
+    // The terrain rises eastward.  Westward sunlight illuminates its upward
+    // face more directly than a horizontal surface, so I/mu is above one.
+    c.choice.fixed_azimuth = 270;
+    c.topo.apply(0,c.choice,{});
+    EXPECT_GT(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
+    EXPECT_GT(c.topo.diagnostics(0)->min(T::TerrainSW),400);
+}
+
 TEST(TopographicShading, SlopeUsesRadiationIntervalCosine)
 {
     TerrainCase c(false,2,3);
@@ -179,8 +328,8 @@ TEST(TopographicShading, SlopeUsesRadiationIntervalCosine)
     c.topo.apply(0,c.choice,{});
     const Real midpoint_factor = Real(0.75)/std::sqrt(Real(1.0625));
     const Real expected = midpoint_factor*c.choice.fixed_mu/averaged_mu0;
-    EXPECT_NEAR(c.topo.diagnostics(0)->min(T::DirectFactor),expected,tol);
-    EXPECT_NEAR(c.topo.diagnostics(0)->max(T::DirectFactor),expected,tol);
+    EXPECT_NEAR(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),expected,tol);
+    EXPECT_NEAR(c.topo.diagnostics(0)->max(T::TerrainDirectFactor),expected,tol);
     EXPECT_NEAR(c.topo.diagnostics(0)->min(T::TerrainSW),100+300*expected,tol);
 }
 
@@ -194,18 +343,18 @@ TEST(TopographicShading, MidpointNightWithAveragedSunRemovesDirectBeam)
     c.topo.apply(0,c.choice,{});
     EXPECT_EQ(c.topo.diagnostics(0)->min(T::Shadow),1);
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Incidence),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->max(T::DirectFactor),0);
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::TerrainDirectFactor),0);
     EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainSW),100);
 
     c.choice.topo_shading = false;
     c.topo.apply(0,c.choice,{});
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->max(T::DirectFactor),0);
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::TerrainDirectFactor),0);
 
     c.topo.raw(0)->setVal(Real(0),T::CosZen,1);
     c.topo.apply(0,c.choice,{});
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),0);
-    EXPECT_EQ(c.topo.diagnostics(0)->min(T::DirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
 }
 
 TEST(TopographicShading, SearchDistanceAndPeriodicBoundary)
@@ -241,6 +390,103 @@ TEST(TopographicShading, NightAndZenithHaveNoTerrainShadow)
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Incidence),0);
 }
 
+TEST(TopographicShading, BuildingShadowIsIndependentOfTerrainAndSlope)
+{
+    TerrainCase c;
+    c.terrain(0);
+    MultiFab building(c.ba,c.dm,1,0);
+    fill_building_wall(building, 10, Real(10));
+    c.choice.topo_shading = false;
+    c.choice.slope_rad = false;
+    c.choice.if_building_shading = true;
+    c.topo.initialize_geometry(0,c.choice,c.z,c.map,c.map,nullptr,nullptr,&building);
+    const Real flux[] = {c.choice.fixed_mu,400,100,200,30,70,350};
+    for (int n = 0; n < T::NRad; ++n) { c.topo.raw(0)->setVal(flux[n],n,1); }
+    c.topo.set_sun(0,1.5,0);
+    MultiFab broadband(c.ba,c.dm,1,0);
+    broadband.setVal(-999);
+    Vector<MultiFab*> noah_style_outputs(T::NRad,nullptr);
+    noah_style_outputs[T::Shortwave] = &broadband;
+    c.topo.apply(0,c.choice,noah_style_outputs);
+    check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
+        if (i < 10 && i > 0) {
+            EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
+            EXPECT_EQ(a(i,j,0,T::Shadow),0);
+            EXPECT_EQ(a(i,j,0,T::TerrainDirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::BuildingDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::SurfaceDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::TerrainSW),400);
+            EXPECT_EQ(a(i,j,0,T::BuildingSW),100);
+            EXPECT_EQ(a(i,j,0,T::SurfaceSW),100);
+        } else if (i > 10) {
+            EXPECT_EQ(a(i,j,0,T::BuildingShadow),0);
+            EXPECT_EQ(a(i,j,0,T::TerrainDirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::BuildingDirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::SurfaceDirectFactor),1);
+            EXPECT_EQ(a(i,j,0,T::TerrainSW),400);
+            EXPECT_EQ(a(i,j,0,T::BuildingSW),400);
+            EXPECT_EQ(a(i,j,0,T::SurfaceSW),400);
+        }
+    });
+    check_cells(broadband, [] (const auto& a, int i, int j) {
+        if (i < 10 && i > 0) {
+            EXPECT_EQ(a(i,j,0),100); // diffuse shortwave remains in the shadow
+        } else if (i > 10) {
+            EXPECT_EQ(a(i,j,0),400); // sunlit Noah-MP-style broadband forcing
+        }
+    });
+}
+
+TEST(TopographicShading, ZeroBuildingHeightsPreserveRawForcing)
+{
+    TerrainCase c;
+    c.terrain(0);
+    MultiFab building(c.ba,c.dm,1,0);
+    building.setVal(0);
+    c.choice.topo_shading = false;
+    c.choice.slope_rad = false;
+    c.choice.if_building_shading = true;
+    c.topo.initialize_geometry(0,c.choice,c.z,c.map,c.map,nullptr,nullptr,&building);
+    const Real flux[] = {c.choice.fixed_mu,400,100,200,30,70,350};
+    for (int n = 0; n < T::NRad; ++n) { c.topo.raw(0)->setVal(flux[n],n,1); }
+    c.topo.set_sun(0,1.5,0);
+    c.topo.apply(0,c.choice,{});
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::BuildingShadow),0);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::BuildingDirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::SurfaceDirectFactor),1);
+    EXPECT_EQ(c.topo.diagnostics(0)->min(T::TerrainSW),400);
+    EXPECT_EQ(c.topo.diagnostics(0)->max(T::TerrainSW),400);
+}
+
+TEST(TopographicShading, OverlappingTerrainAndBuildingShadowsRemoveDirectBeamOnce)
+{
+    TerrainCase c;
+    c.terrain(1);
+    MultiFab building(c.ba,c.dm,1,0);
+    fill_building_wall(building, 10, Real(10));
+    c.choice.topo_shading = true;
+    c.choice.slope_rad = false;
+    c.choice.if_building_shading = true;
+    c.topo.initialize_geometry(0,c.choice,c.z,c.map,c.map,nullptr,nullptr,&building);
+    const Real flux[] = {c.choice.fixed_mu,400,100,200,30,70,350};
+    for (int n = 0; n < T::NRad; ++n) { c.topo.raw(0)->setVal(flux[n],n,1); }
+    c.topo.set_sun(0,1.5,0);
+    c.topo.apply(0,c.choice,{});
+    check_cells(*c.topo.diagnostics(0), [] (const auto& a, int i, int j) {
+        if (i >= 5 && i <= 8) {
+            EXPECT_EQ(a(i,j,0,T::Shadow),1);
+            EXPECT_EQ(a(i,j,0,T::BuildingShadow),1);
+            EXPECT_EQ(a(i,j,0,T::TerrainDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::BuildingDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::SurfaceDirectFactor),0);
+            EXPECT_EQ(a(i,j,0,T::TerrainSW),100);
+            EXPECT_EQ(a(i,j,0,T::BuildingSW),100);
+            EXPECT_EQ(a(i,j,0,T::SurfaceSW),100);
+        }
+    });
+}
+
 TEST(TopographicShading, FinePatchSeesAncestorRidgeAndUsesRawFlux)
 {
     TerrainCase c;
@@ -259,12 +505,15 @@ TEST(TopographicShading, FinePatchSeesAncestorRidgeAndUsesRawFlux)
     c.topo.initialize_geometry(1,c.choice,z,map,map,nullptr,nullptr);
     c.topo.interpolate_from_coarse(1);
     c.topo.apply(1,c.choice,{});
+    c.topo.mark_shadows_updated(1,0,true);
+    EXPECT_FALSE(c.topo.shadows_need_update(1,1,60,true));
     EXPECT_EQ(c.topo.raw(1)->min(T::Shortwave),400);
     EXPECT_EQ(c.topo.diagnostics(1)->min(T::Shadow),1);
     EXPECT_EQ(c.topo.diagnostics(1)->max(T::TerrainSW),100);
     // Rebuilding a parent invalidates descendant terrain and parent raw forcing.
     c.topo.define_level(0,c.ba,c.dm,c.geom);
     EXPECT_FALSE(c.topo.geometry_ready(1));
+    EXPECT_TRUE(c.topo.shadows_need_update(1,1,60,true));
     EXPECT_FALSE(c.topo.forcing_ready(0));
 }
 
@@ -277,7 +526,7 @@ TEST(TopographicShading, GeographicSunRotatesOntoProjectedGrid)
     c.topo.initialize_geometry(0,c.choice,c.z,c.map,c.map,&lat,&lon);
     c.topo.apply(0,c.choice,{});
     // grid x is north: east sunlight is parallel to this ridge/slope.
-    EXPECT_NEAR(c.topo.diagnostics(0)->min(T::DirectFactor),1/std::sqrt(Real(1.0625)),tol);
+    EXPECT_NEAR(c.topo.diagnostics(0)->min(T::TerrainDirectFactor),1/std::sqrt(Real(1.0625)),tol);
     EXPECT_EQ(c.topo.diagnostics(0)->max(T::Shadow),0);
 }
 

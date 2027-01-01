@@ -10,7 +10,7 @@
 #include "ERF_MicrophysicsConstants.H"
 #include "ERF_DataStruct.H"
 #include "ERF_IndexDefines.H"
-#include "ERF_SurfaceLayer.H"
+#include "ERF_EOS.H"
 #include "ERF_FillPatcher.H"
 #include "ERF_ImmersedWallCell.H"
 #include "ERF_ReadBndryPlanes.H"
@@ -289,7 +289,8 @@ void MomentumToVelocity (amrex::MultiFab& xvel_out,
                          const amrex::MultiFab& zmom_in,
                          const amrex::Box& domain,
                          const amrex::Vector<amrex::BCRec>& domain_bcs_type_h,
-                         const amrex::MultiFab* c_vfrac = nullptr // optional
+                         const amrex::MultiFab* c_vfrac = nullptr, // optional
+                         const std::array<const amrex::MultiFab*,2>& cf_side = {nullptr, nullptr} // optional
                          );
 
 /*
@@ -307,7 +308,8 @@ void VelocityToMomentum (const amrex::MultiFab& xvel_in,
                          amrex::MultiFab& zmom_out,
                          const amrex::Box& domain,
                          const amrex::Vector<amrex::BCRec>& domain_bcs_type_h,
-                         const amrex::MultiFab* c_vfrac = nullptr // optional
+                         const amrex::MultiFab* c_vfrac = nullptr, // optional
+                         const std::array<const amrex::MultiFab*,2>& cf_side = {nullptr, nullptr} // optional
                          );
 
 /*

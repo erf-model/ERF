@@ -46,10 +46,15 @@ freeze (against cold_off): checks 1-4, both layers freezing in every step.
 deep_limit: the freeze deck with deep ice beyond z_fmax at the start: checks 2 and 4, the
   surface freezes in every step and the deep layer never (B00 Eq. 13).
 melt (against warm_off): checks 1-4, both layers melting in every step.
-snow_freeze (against snow_off): checks 1-4 with p_ng = W_n / (W_n + W_crn) of the snow after
-  the step's snow update (B00 Eq. 8 with the snow layer's cover fraction), between 0 and 1.
+snow_freeze (against snow_off): checks 1-4 with p_ng = W_n / (W_n + W_crn) of the snow at
+  the start of the step, before its snow update (B00 Eq. 8 with the snow layer's cover
+  fraction; erf-model/ERF#5636), between 0 and 1.
   The off leg's q_s(1) holds the water the hydrology took from the snow after the soil ice
   (its sublimation and melt), so check 1 starts from q_s_off(1) less that water.
+snow_melt (against snow_melt_off): checks 1-4 as melt, under a pack of --swe-melt that melts
+  out in step 1 (checked on the off leg); step 1 takes p_ng of that pack, the later steps
+  none. With p_ng of the snow after the snow update the step-1 rates would be 1 + W_n / W_crn
+  times too large.
 snow_heat_freeze (against snow_heat_off; seb_snow_ageing_enable): checks 1-4 as snow_freeze,
   with the surface layer's rate and latent heat taken with the heat capacity of the surface
   with snow (B00 Eq. 1; Douville et al. 1995, Eqs. 14-17, bare ground),
@@ -210,9 +215,11 @@ def snow_heat_capacity(args, w_n, rho_n):
 
 
 def snow_free_fraction(args, run, n, snow):
+    """1 - p_ng of step n, from the snow at its start (the plotfile of step n - 1)."""
     if not snow:
         return [1.0] * len(run.xs)
-    return [1.0 - (w / (w + args.w_crn) if w > 0.0 else 0.0) for w in run.get(n, 'seb_snow_swe')]
+    return [1.0 - (w / (w + args.w_crn) if w > 0.0 else 0.0)
+            for w in run.get(n - 1, 'seb_snow_swe')]
 
 
 def totals(run, n):
@@ -403,9 +410,27 @@ def check_snow(args):
     for c, w in enumerate(off.get(0, 'seb_snow_swe')):
         close(w, args.swe0, 1e-14, 0.0, f"snow_off: seb_snow_swe at step 0, cell {c}")
     for c, f in enumerate(snow_free_fraction(args, off, 1, True)):
-        close(f, args.w_crn / (args.swe0 + args.w_crn), 1e-4, 0.0,
+        close(f, args.w_crn / (args.swe0 + args.w_crn), 1e-14, 0.0,
               f"snow_off: snow-free fraction at step 1, cell {c}")
     check_pair(args, 'snow_off', 'snow_freeze', args.w_sat, snow=True)
+
+
+def check_snow_melt(args):
+    off = Run(args, 'snow_melt_off')
+    for c, (w0, w1) in enumerate(zip(off.get(0, 'seb_snow_swe'), off.get(1, 'seb_snow_swe'))):
+        close(w0, args.swe_melt, 1e-14, 0.0, f"snow_melt_off: seb_snow_swe at step 0, cell {c}")
+        # The pack must melt out in step 1, else the leg cannot tell the snow at the start
+        # of the step from the snow after its snow update.
+        if w1 != 0.0:
+            raise CheckError(f"snow_melt_off: {w1} kg/m^2 of snow left after step 1 at cell {c}; "
+                             "the pack must melt out in the first step")
+    # Check 1 takes the melt water back out of q_s(1): none of it may have run off.
+    for c, r in enumerate(off.get(1, 'seb_runoff_total')):
+        if r != 0.0:
+            raise CheckError(f"snow_melt_off: runoff {r} kg/m^2 in step 1 at cell {c}; check 1 "
+                             "assumes the melt water stays in q_s")
+    check_pair(args, 'snow_melt_off', 'snow_melt', args.w_sat, snow=True, surface='melt',
+               deep='melt')
 
 
 def check_snow_heat(args):
@@ -517,6 +542,8 @@ def main():
     parser.add_argument('--melt-ice-sfc', type=float, required=True)
     parser.add_argument('--melt-ice-deep', type=float, required=True)
     parser.add_argument('--swe0', type=float, required=True, help='initial SWE of the snow legs')
+    parser.add_argument('--swe-melt', type=float, required=True,
+                        help='initial SWE of the snow_melt legs, which melts out in step 1')
     parser.add_argument('--w-crn', type=float, required=True, help='seb_snow_critical_swe_kg_m2')
     parser.add_argument('--rho-n0', type=float, required=True,
                         help='snow density at the start of the snow_heat legs')
@@ -530,7 +557,7 @@ def main():
     parser.add_argument('--w-fc', type=float, required=True, help='seb_soil_moisture_fc')
     parser.add_argument('--c3-m', type=float, required=True, help='seb_drainage_c3_m')
     args = parser.parse_args()
-    checks = [check_freeze, check_deep_limit, check_melt, check_snow, check_snow_heat, check_veg,
+    checks = [check_freeze, check_deep_limit, check_melt, check_snow, check_snow_melt, check_snow_heat, check_veg,
               check_veg_ice0, check_drain, check_two_level]
     failed = False
     for check in checks:

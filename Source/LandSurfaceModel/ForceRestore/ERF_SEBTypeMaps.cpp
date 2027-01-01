@@ -5,6 +5,7 @@
 #include <AMReX_Reduce.H>
 
 #include "ERF_SEBTypeMaps.H"
+#include "ERF_SimplifiedSEB.H"
 
 using namespace amrex;
 
@@ -20,6 +21,8 @@ make_seb_type_tables ()
         s.smc_max = p->smc_max;
         s.bb = p->bb;
         s.psi_sat = p->psi_sat;
+        s.quartz = p->quartz;
+        s.c1_sat = seb_np89_c1_sat(c);
         // The rule of erf.radiation.seb_soil_type: water (14) has no field capacity above
         // its wilting point, so the soil-water factor has no range.
         s.usable = (p->smc_ref > p->smc_wilt) ? 1 : 0;
@@ -33,6 +36,11 @@ make_seb_type_tables ()
         v.t_opt = p->t_opt;
         v.hs = p->hs;
         v.z0 = p->z0;
+        v.vcmax25 = p->vcmax25;
+        v.slope = p->slope;
+        v.t_min = p->t_min;
+        v.height = p->height;
+        v.wind_absorption = p->wind_absorption;
         v.valid = 1;
         // The rule of erf.radiation.seb_vegetation_type: urban (13), snow and ice (15),
         // barren (16), water (17) and barren tundra (20) have LAI 0 all year in the table.

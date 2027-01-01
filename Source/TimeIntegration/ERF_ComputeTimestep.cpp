@@ -10,7 +10,7 @@
 #include "Diffusion/ERF_CloudChamberWallFlux.H"
 #include "TimeIntegration/ERF_CloudChamberWallDtGuard.H"
 #include "TimeIntegration/ERF_FixedDtCFLLimit.H"
-#include "TimeIntegration/ERF_VariableBetaSSwitch.H"
+#include "TimeIntegration/ERF_BetaSStabilityLimit.H"
 #include "AuxiliaryState/ERF_AuxiliaryMappedTransport.H"
 #include "Microphysics/SBM/ERF_SBMTransport.H"
 
@@ -27,6 +27,13 @@ using namespace amrex;
 void
 ERF::ComputeDt (int step, double cur_time_d)
 {
+    // erf.advance_atmosphere = false: no flow is advanced, so erf.fixed_dt has no stability
+    // limit to meet and is kept as given (CheckAdvanceAtmosphere requires it, on one level)
+    if (!solverChoice.advance_atmosphere) {
+        dt[0] = ClampDtToStopTime(fixed_dt[0], cur_time_d);
+        return;
+    }
+
     Vector<double> dt_tmp(finest_level+1);
 
     // Explicit diffusion rates per level (1/s): eddy, from the diffusivities of the last step,
@@ -65,7 +72,7 @@ ERF::ComputeDt (int step, double cur_time_d)
         }
 
         // Stability of the constant beta_s on this level's terrain (also checked after a regrid)
-        CheckVariableBetaS(lev);
+        CheckBetaSStability(lev);
 
         // Steep terrain next to an inflow or outflow face: checked for every new set of grids
         if (openface_grids[lev] != grids[lev]) {
@@ -137,22 +144,8 @@ ERF::ComputeDt (int step, double cur_time_d)
             Print() << "Timestep 0: shrink level 0 initial dt by " << init_shrink << std::endl;
         }
     }
-    //
-    // Limit dt by the value of stop_time.
-    // Recall that stop_time is total time, but t_new is elapsed time,
-    //     so we must add start_time to t_new
-    //
-    const double eps = 1.e-3*dt_0;
-    if (cur_time_d + dt_0 > (stop_time - start_time) - eps) {
-        const double dt_clamp = (stop_time - start_time) - cur_time_d;
-        // Shorten the step only for a real partial step, not when the remaining interval is dt
-        // to within the round-off of cur_time_d (tolerance as in the stop test of Evolve)
-        if (std::abs(dt_clamp - dt_0) > 1.e-6*dt_0) {
-            dt_0 = dt_clamp;
-        }
-    }
-
-    dt[0] = dt_0;
+    // Limit dt by the value of stop_time
+    dt[0] = ClampDtToStopTime(dt_0, cur_time_d);
     for (int lev = 1; lev <= finest_level; ++lev) {
         dt[lev] = dt[lev-1] / nsubsteps[lev];
     }
@@ -189,6 +182,29 @@ ERF::ComputeDt (int step, double cur_time_d)
             }
         }
     }
+}
+
+/**
+ * The level 0 time step limited by stop_time. Recall that stop_time is total time, but
+ * cur_time_d is elapsed time, so start_time is added to it.
+ *
+ * @param[in] dt_0 the level 0 time step before the limit
+ * @param[in] cur_time_d elapsed time at the start of the step
+ * @return dt_0, or the time left to stop_time if that is shorter
+ */
+double
+ERF::ClampDtToStopTime (double dt_0, double cur_time_d) const
+{
+    const double eps = 1.e-3*dt_0;
+    if (cur_time_d + dt_0 > (stop_time - start_time) - eps) {
+        const double dt_clamp = (stop_time - start_time) - cur_time_d;
+        // Shorten the step only for a real partial step, not when the remaining interval is dt
+        // to within the round-off of cur_time_d (tolerance as in the stop test of Evolve)
+        if (std::abs(dt_clamp - dt_0) > 1.e-6*dt_0) {
+            dt_0 = dt_clamp;
+        }
+    }
+    return dt_0;
 }
 
 /**
@@ -350,17 +366,18 @@ ERF::ReportTerrainSlopeFactor (int lev, bool force)
 
 /**
  * Implicit acoustic substepping on a terrain-fitted mesh with erf.use_variable_beta_s not given
- * in the inputs: turn on erf.use_variable_beta_s, for all levels and the rest of the run, if
- * erf.beta_s is below the large-Courant stability limit min(sigma^2, 1) on any w-face of level
- * lev (see make_fast_coeffs).  Checked whenever the level has a new set of grids (called by
- * ComputeDt, and by timeStep right after a regrid so that a new level does not take a step with
- * the constant beta_s), and every coarse step on a moving terrain.  Once on, the switch is saved
- * in the checkpoint, so a restarted run keeps it.
+ * in the inputs: raise erf.beta_s, for all levels and the rest of the run, to the large-Courant
+ * stability limit BetaSHighCourantLimit of the steepest w-face of level lev (min(sigma^2, 1) for
+ * erf.beta_s_lambda = 1; see make_fast_coeffs) if it is below it.  Checked whenever the level has
+ * a new set of grids (called by ComputeDt, and by timeStep right after a regrid so that a new
+ * level does not take a step with the smaller beta_s), and every coarse step on a moving terrain.
+ * beta_s is never lowered again, and the raised value is saved in the checkpoint, so a restarted
+ * run keeps it.
  *
  * @param[in] lev   level
  */
 void
-ERF::CheckVariableBetaS (int lev)
+ERF::CheckBetaSStability (int lev)
 {
     beta_s_check_grids.resize(finest_level+1);
 
@@ -370,27 +387,31 @@ ERF::CheckVariableBetaS (int lev)
     const bool new_grids = (beta_s_check_grids[lev] != grids[lev]);
     beta_s_check_grids[lev] = grids[lev];
 
-    if (!fitted || !solverChoice.auto_variable_beta_s || solverChoice.use_variable_beta_s ||
+    if (!fitted || !solverChoice.auto_raise_beta_s || solverChoice.use_variable_beta_s ||
         solverChoice.timestepping_type[lev] != TimesteppingType::RK3_ImplicitSubstep ||
         !(new_grids || moving)) {
         return;
     }
 
     const Real sigma2_max = ComputeMaxTerrainSlope(lev);
-    if (VariableBetaSSwitchNeeded(solverChoice.beta_s, sigma2_max)) {
-        solverChoice.use_variable_beta_s = true;
+    const Real beta_s_stable = StableConstantBetaS(solverChoice.beta_s, sigma2_max,
+                                                   solverChoice.beta_s_lambda);
+    if (beta_s_stable > solverChoice.beta_s) {
         Print() << "Level " << lev << ": erf.beta_s = " << solverChoice.beta_s
-                << " is below the acoustic stability limit min(sigma^2, 1) = "
-                << amrex::min(sigma2_max, one) << " (largest sigma^2 = h_xi^2 + h_eta^2 = "
-                << sigma2_max << "); turning on erf.use_variable_beta_s on all levels"
-                << " (set erf.use_variable_beta_s = false to keep erf.beta_s)" << std::endl;
+                << " is below the acoustic stability limit " << beta_s_stable
+                << " (largest sigma^2 = h_xi^2 + h_eta^2 = " << sigma2_max
+                << ", erf.beta_s_lambda = " << solverChoice.beta_s_lambda
+                << "); raising beta_s to " << beta_s_stable << " on all levels"
+                << " (set erf.use_variable_beta_s = false to keep erf.beta_s,"
+                << " or true for a beta_s that varies with the terrain)" << std::endl;
+        solverChoice.beta_s = beta_s_stable;
     }
 }
 
 /**
  * Return the largest terrain slope sigma^2 = h_xi^2 + h_eta^2 over the w-faces of a level, the
- * quantity make_fast_coeffs sets the variable beta_s from.  ComputeDt compares it with beta_s on
- * a terrain-fitted mesh with implicit acoustic substepping (CheckVariableBetaS).
+ * quantity make_fast_coeffs sets the variable beta_s from.  ComputeDt raises beta_s to its stability
+ * limit on a terrain-fitted mesh with implicit acoustic substepping (CheckBetaSStability).
  *
  * @param[in] lev   level
  */

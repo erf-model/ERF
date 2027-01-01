@@ -387,9 +387,21 @@ TEST(KesslerPhysicalProperties, KesslerPublicFlow_SedimentationSubstepsUseVeloci
 
     const amrex::Real qp_scale = std::max(reference.velocity_reference.states[0].rho * reference.velocity_reference.states[0].qp,
                                           reference.velocity_reference.states[1].rho * reference.velocity_reference.states[1].qp);
-    const amrex::Real qp_tol = sedimentation_cfl_reference_tol(reference.velocity_substeps, qp_scale);
-    const amrex::Real rain_tol = sedimentation_cfl_reference_tol(reference.velocity_substeps,
-                                                                 reference.velocity_reference.rain_accum);
+    amrex::Real qp_tol = sedimentation_cfl_reference_tol(reference.velocity_substeps, qp_scale);
+    amrex::Real rain_tol = sedimentation_cfl_reference_tol(reference.velocity_substeps,
+                                                           reference.velocity_reference.rain_accum);
+#ifdef AMREX_USE_FLOAT
+    // The shared tolerances floor the scale at 1, but here qp*rho ~ 1e-5 and
+    // the rain accumulation ~ 1e-3 mm, so in float the floored tolerance
+    // (~7e-4) swallows the flux-like mismatch (~7e-6). Apply the same rounding
+    // model (pow roundoff, 2 faces x n substeps of accumulation) relative to
+    // the column's largest value instead: ~8e-7 here, still ~8x below the
+    // flux-like mismatch, while the velocity-CFL run matches the reference to
+    // rounding.
+    const amrex::Real column_scale = std::max(qp_scale, reference.velocity_reference.rain_accum);
+    qp_tol = sedimentation_cfl_reference_tol(reference.velocity_substeps, amrex::Real(1.0)) * column_scale;
+    rain_tol = qp_tol;
+#endif
 
     EXPECT_LE(velocity_err.max(RainStateErrQp), qp_tol);
     EXPECT_LE(velocity_err.max(RainStateErrRainAccum), rain_tol);

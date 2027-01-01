@@ -1,6 +1,7 @@
 #include <AMReX.H>
 #include <ERF_SrcHeaders.H>
 #include <ERF_TI_slow_headers.H>
+#include <ERF_SurfaceLayer.H>
 #include <ERF_ShocDriver.H>
 #include <ERF_EBAdvection.H>
 #include <ERF_EBRedistribute.H>
@@ -390,14 +391,19 @@ void erf_slow_rhs_post (int level, int finest_level,
 
         // *************************************************************************
         // Define flux arrays for use in advection
+        //
+        // Every flux is written before the divergence reads it, so without EB the arrays need
+        // zeroing only when they go to the flux registers, which also read the components that
+        // are not advected.
         // *************************************************************************
+        const bool l_zero_flux = l_reflux || l_use_eb;
         for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
             if (!l_use_eb) {
                 flux[dir].resize(surroundingNodes(tbx,dir),nvars,The_Async_Arena());
             } else {
                 flux[dir].resize(surroundingNodes(tbx,dir).grow(1),nvars,The_Async_Arena());
             }
-            flux[dir].setVal<RunOn::Device>(0);
+            if (l_zero_flux) { flux[dir].setVal<RunOn::Device>(0); }
         }
         const GpuArray<const Array4<Real>, AMREX_SPACEDIM>
             flx_arr{{AMREX_D_DECL(flux[0].array(), flux[1].array(), flux[2].array())}};
@@ -452,23 +458,37 @@ void erf_slow_rhs_post (int level, int finest_level,
         // **************************************************************************
         // Here we fill the "current" data with "new" data because that is the result of the previous RK stage
         // **************************************************************************
-        int nsv = S_old[IntVars::cons].nComp() - 2;
-        const GpuArray<int, IntVars::NumTypes> scomp_slow = {  2,0,0,0};
-        const GpuArray<int, IntVars::NumTypes> ncomp_slow = {nsv,0,0,0};
         const bool copy_sbm_active = sbm_active;
         const int copy_sbm_qc = solverChoice.moisture_indices.qc;
         const int copy_sbm_qr = solverChoice.moisture_indices.qr;
 
+        // The update below (rhs_post_8) overwrites every transported component without reading
+        // it, so those need no copy.  The exceptions, which copy every slow component, are the
+        // second stage of anelastic RK2, which reads the first stage's state from cur_cons,
+        // SBM, which updates only some of the moisture components, and EB.
+        const bool l_copy_all_slow = l_use_eb || sbm_active ||
+                                     (l_anelastic && l_anelastic_rk2 && (nrk == 1));
+        auto needs_copy = [&] (int n) -> bool {
+            if (l_copy_all_slow || !dc.host_transports(n)) { return true; }
+            const int ivar = (n >= RhoQ1_comp) ? RhoQ1_comp : ((n >= RhoScalar_comp) ? RhoScalar_comp : n);
+            return !is_valid_slow_var[ivar];
+        };
+
         // **************************************************************************
         // Note that here we do copy only the "slow" variables, not (rho) or (rho theta)
         // **************************************************************************
-        ParallelFor(tbx, ncomp_slow[IntVars::cons],
-        [=] AMREX_GPU_DEVICE (int i, int j, int k, int nn) {
-            const int n = scomp_slow[IntVars::cons] + nn;
-            erf_sbm::copy_host_slow_component(
-                cur_cons, new_cons, i, j, k, n, copy_sbm_active,
-                copy_sbm_qc, copy_sbm_qr);
-        });
+        for (int copy_lo = RhoKE_comp; copy_lo < nvars; ) {
+            if (!needs_copy(copy_lo)) { ++copy_lo; continue; }
+            int copy_hi = copy_lo + 1;
+            while (copy_hi < nvars && needs_copy(copy_hi)) { ++copy_hi; }
+            ParallelFor(tbx, copy_hi - copy_lo,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k, int nn) {
+                erf_sbm::copy_host_slow_component(
+                    cur_cons, new_cons, i, j, k, copy_lo + nn, copy_sbm_active,
+                    copy_sbm_qc, copy_sbm_qr);
+            });
+            copy_lo = copy_hi;
+        }
 
         // **************************************************************************
         // Define updates in the RHS of continuity, temperature, and scalar equations
@@ -626,6 +646,36 @@ void erf_slow_rhs_post (int level, int finest_level,
                         ++num_comp;
                     }
                     run_start += num_comp;
+
+                    // One combined flux per face where the combined routine covers everything
+                    // the separate advection and diffusion calls below would do
+                    const bool l_combine = solverChoice.combine_scalar_fluxes && l_use_diff &&
+                        solverChoice.mesh_type == MeshType::ConstantDz &&
+                        !l_use_terrain && !l_use_eb && !l_eb_terrain_cc && !l_moving_terrain &&
+                        !sbm_active && !use_physical_chamber_wall_flux && !l_budget_fluxes &&
+                        !ib_wall_face33 &&
+                        (ivar != RhoKE_comp || l_advect_KE) &&
+                        !(ivar == RhoQ1_comp && tc.uses_moisture_countergradient());
+                    if (l_combine) {
+                        const bool l_implicit =
+                            (ivar == RhoKE_comp && solverChoice.do_implicit_ke_diffusion(level)) ||
+                            (ivar == RhoQ1_comp && solverChoice.do_implicit_moisture_diffusion(level));
+                        AdvDiffSrcForScalars_N(tbx, domain, start_comp, num_comp,
+                                               avg_xmom_arr, avg_ymom_arr, avg_zmom_arr,
+                                               upw_x_arr, upw_y_arr, upw_z_arr, u, v,
+                                               new_cons, cur_prim, cell_rhs, flx_arr,
+                                               diffflux_x, diffflux_y, diffflux_z,
+                                               detJ_arr, dxInv,
+                                               mf_mx, mf_ux, mf_vx,
+                                               mf_my, mf_uy, mf_vy,
+                                               horiz_adv_type, vert_adv_type,
+                                               horiz_upw_frac, vert_upw_frac,
+                                               hfx_x, hfx_y, hfx_z, q1fx_x, q1fx_y, q1fx_z, q2fx_z,
+                                               mu_turb, solverChoice, level, bc_ptr_d, bc_ptr_h,
+                                               l_apply_surface_layer_fluxes_in_diffusion, SurfLayer,
+                                               l_implicit ? solverChoice.vert_implicit_fac[level][nrk] : zero);
+                        continue;
+                    }
 
                     if (( ivar != RhoKE_comp                 ) ||
                         ((ivar == RhoKE_comp) && l_advect_KE))
@@ -917,14 +967,17 @@ void erf_slow_rhs_post (int level, int finest_level,
         BL_PROFILE("rhs_post_10");
         // Only in the stages RefluxStageWeight weights
         if (l_reflux) {
-            int strt_comp_reflux = RhoTheta_comp + 1;
-            int  num_comp_reflux = nvars - strt_comp_reflux;
+            // (rho KE), the first of these components, only between levels that both evolve it alike
             if (level < finest_level) {
+                const int strt_comp_reflux = solverChoice.refluxes_ke(level) ? RhoKE_comp : RhoKE_comp + 1;
+                const int  num_comp_reflux = nvars - strt_comp_reflux;
                 fr_as_crse->CrseAdd(mfi,
                     {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
                     dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux, num_comp_reflux, RunOn::Device);
             }
             if (level > 0) {
+                const int strt_comp_reflux = solverChoice.refluxes_ke(level-1) ? RhoKE_comp : RhoKE_comp + 1;
+                const int  num_comp_reflux = nvars - strt_comp_reflux;
                 fr_as_fine->FineAdd(mfi,
                     {{AMREX_D_DECL(&(flux[0]), &(flux[1]), &(flux[2]))}},
                     dx, l_reflux_dt, strt_comp_reflux, strt_comp_reflux, num_comp_reflux, RunOn::Device);

@@ -107,7 +107,7 @@ AdvectionSrcForMom (const MFIter& mfi,
 {
     BL_PROFILE_VAR("AdvectionSrcForMom", AdvectionSrcForMom);
 
-    AMREX_ALWAYS_ASSERT(bxz.smallEnd(2) > 0);
+    AMREX_ALWAYS_ASSERT(bxz.smallEnd(2) > 0 || lo_z_face < domain.smallEnd(2));
 
     const bool use_terrain_fitted_coords = ( terrain_type == TerrainType::StaticFittedMesh ||
                                              terrain_type == TerrainType::MovingFittedMesh);

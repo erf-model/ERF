@@ -9,6 +9,9 @@
 #include "ERF_SurfaceLayerStress.H"
 #include "ERF_SurfaceTemperature.H"
 #include "ERF_SurfaceMoisture.H"
+#include "ERF_BallBerry.H"
+#include "ERF_CanopyAir.H"
+#include "ERF_SkinMoistureFlux.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_Wstar.H"
 #include <array>
@@ -17,6 +20,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <limits>
+#include <type_traits>
 
 using namespace amrex;
 
@@ -42,11 +46,17 @@ struct NearestColumn
     int j (int jj) const noexcept { return amrex::min(amrex::max(jj, jlo), jhi); }
 };
 
-// Validate EB input on the host and return the model's horizontal values in
-// x-fastest order. The optional upper node row/column is not consumed by MOST.
+/**
+ * Read and check a roughness file of (x, y, z0) lines on the host, and return the grid's
+ * horizontal values in x-fastest order. The optional upper node row/column is not consumed
+ * by MOST. The lines may come in any order: each belongs to the grid point it lies within a
+ * quarter of the spacing of, so rounded and single-precision coordinates are accepted (at
+ * 160 km from the origin neighboring single-precision numbers are 0.016 m apart), and a
+ * line can never be taken for a neighboring point's.
+ */
 Gpu::HostVector<Real>
-read_eb_roughness (std::istream& file, const std::string& fname,
-                   const Geometry& geom, int lev)
+read_roughness_file (std::istream& file, const std::string& fname,
+                     const Geometry& geom, int lev)
 {
     const std::string context = "MOST roughness file \"" + fname + "\" at level " +
                                 std::to_string(lev);
@@ -60,8 +70,7 @@ read_eb_roughness (std::istream& file, const std::string& fname,
     Vector<Long> source_line((Long(nx)+1) * (Long(ny)+1), -1);
     const auto dx = geom.CellSizeArray();
     const auto prob_lo = geom.ProbLoArray();
-    const auto prob_hi = geom.ProbHiArray();
-    const Real tol = Real(1.e-4);
+    constexpr double match = 0.25; // of the grid spacing
     const std::array<const char*, 3> names{"x", "y", "z0"};
     auto location = [] (Real x, Real y) {
         std::ostringstream os;
@@ -84,7 +93,7 @@ read_eb_roughness (std::istream& file, const std::string& fname,
         if (!(record >> tokens[0] >> tokens[1] >> tokens[2]) || record >> extra) {
             line_error("expected exactly three numbers: x y z0");
         }
-        std::array<Real, 3> point{};
+        std::array<double, 3> point{};
         for (int c = 0; c < 3; ++c) {
             const char* first = tokens[c].c_str();
             char* end = nullptr;
@@ -112,31 +121,28 @@ read_eb_roughness (std::istream& file, const std::string& fname,
             if (std::abs(parsed) > double(std::numeric_limits<Real>::max())) {
                 line_error(std::string("number out of range for ") + names[c]);
             }
-            point[c] = Real(parsed);
-            if (c == 2 && point[c] <= zero) {
+            point[c] = parsed;
+            if (c == 2 && Real(parsed) <= zero) {
                 line_error("z0 must be finite and strictly positive at the model precision");
             }
         }
         ++nrecords;
-        const Real x = point[0], y = point[1];
-        // Extra samples outside the model grid remain allowed, but every
-        // record above is checked even when it will not be used.
-        if (x < prob_lo[0]-tol || x > prob_hi[0]+tol ||
-            y < prob_lo[1]-tol || y > prob_hi[1]+tol) { continue; }
-        const Real ri = std::round((x-prob_lo[0]) / dx[0]);
-        const Real rj = std::round((y-prob_lo[1]) / dx[1]);
-        if (ri < zero || ri > Real(nx) || rj < zero || rj > Real(ny)) { continue; }
-        const int i = static_cast<int>(ri), j = static_cast<int>(rj);
-        const Real model_x = prob_lo[0] + i*dx[0];
-        const Real model_y = prob_lo[1] + j*dx[1];
-        if (std::hypot(x-model_x, y-model_y) >= tol) { continue; }
+        // Extra samples outside the model grid or between its points remain allowed, but
+        // every record above is checked even when it will not be used. The distances are
+        // taken in double precision, whatever the model's.
+        const double ri = (point[0] - double(prob_lo[0])) / double(dx[0]);
+        const double rj = (point[1] - double(prob_lo[1])) / double(dx[1]);
+        const double ni = std::round(ri), nj = std::round(rj);
+        if (!(ni >= 0.0 && ni <= nx && nj >= 0.0 && nj <= ny)) { continue; }
+        if (std::abs(ri-ni) >= match || std::abs(rj-nj) >= match) { continue; }
+        const int i = static_cast<int>(ni), j = static_cast<int>(nj);
         const Long node = Long(i) + Long(j)*(Long(nx)+1);
         if (source_line[node] >= 0) {
-            line_error("duplicate grid location " + location(model_x, model_y) +
+            line_error("duplicate grid location " + location(prob_lo[0]+i*dx[0], prob_lo[1]+j*dx[1]) +
                        ", already supplied on line " + std::to_string(source_line[node]));
         }
         source_line[node] = lineno;
-        if (i < nx && j < ny) { values[Long(i)+Long(j)*nx] = point[2]; }
+        if (i < nx && j < ny) { values[Long(i)+Long(j)*nx] = Real(point[2]); }
     }
     if (file.bad()) { Abort(context + ": could not read the complete file"); }
     if (nrecords == 0) { Abort(context + ": holds no (x, y, z0) triples"); }
@@ -145,7 +151,8 @@ read_eb_roughness (std::istream& file, const std::string& fname,
             if (source_line[Long(i)+Long(j)*(Long(nx)+1)] < 0) {
                 Abort(context + ": missing horizontal model coordinate " +
                       location(prob_lo[0]+i*dx[0], prob_lo[1]+j*dx[1]) +
-                      "; domain-wide horizontal coverage is required");
+                      "; domain-wide horizontal coverage is required, with each point"
+                      " within a quarter of the grid spacing -- is this file written for this grid?");
             }
         }
     }
@@ -1340,6 +1347,10 @@ SurfaceLayer::compute_fluxes (const int& lev,
     }
 }
 
+// Defined here for the unit tests, which run this kernel by itself.
+template void SurfaceLayer::compute_fluxes<surface_temp> (const int&, const int&, MultiFab&,
+                                                          const surface_temp&, bool);
+
 void
 SurfaceLayer::fill_lateral_surface_parameter_ghosts (const int& lev,
                                                      MultiFab* selected_field)
@@ -1558,7 +1569,7 @@ SurfaceLayer::impose_SurfaceLayer_bcs_EB (const int& lev,
  * @param[in,out] yqv_flux y-face moisture-flux MultiFab, used when rotated fluxes and moisture are enabled
  * @param[in,out] zqv_flux z-face moisture-flux MultiFab populated when moisture is enabled
  * @param[in] z_phys Nodal physical height used to rotate terrain-following fluxes
- * @param[in] flux_comp Flux-calculation functor used to compute scalar and momentum fluxes
+ * @param[in] flux_comp_in Flux-calculation functor used to compute scalar and momentum fluxes
  */
 template <typename FluxCalc>
 void
@@ -1572,7 +1583,7 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
                                         MultiFab* yqv_flux,
                                         MultiFab* zqv_flux,
                                         const MultiFab* z_phys,
-                                        const FluxCalc& flux_comp,
+                                        const FluxCalc& flux_comp_in,
                                         MultiFab* mf_surface_fluxes)
 {
     bool rotate = m_rotate;
@@ -1644,6 +1655,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
     // touching the surface holds are marked in m_lsm_held_columns, so such a column reads
     // the grid's nearest column too (LsmFluxColumn).  Level 0 has no coarse/fine boundary,
     // and in_domain alone suffices.
+    // The level's own wind sets the stress: only heat and moisture come from the land model
+    const bool own_drag = m_fine_levels_own_drag && lev > 0;
     const bool has_lsm_flux_source = m_has_lsm_fluxes || (use_surface_model && surf_model_fluxes);
     const iMultiFab* held_columns =
         (has_lsm_flux_source && lev < m_lsm_held_columns.size() && !m_lsm_held_columns[lev].empty())
@@ -1773,6 +1786,21 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
 
         const auto zref_arr = zref_ptr->array(mfi);
         const auto z0_arr   = z_0[lev].array(mfi);
+
+        // The Moeng fluxes compare the instantaneous wind, theta and qv with their averages;
+        // with a reference above the wall-adjacent cell they read them at the reference
+        // point too, so that every input of the flux is taken at one height
+        // (erf-model/ERF#5707). The other formulas are defined on the wall-adjacent cell.
+        FluxCalc flux_comp = flux_comp_in;
+        if constexpr (std::is_same_v<FluxCalc, moeng_flux>) {
+            if (m_ma.get_reference_sample(lev, 0) != nullptr) {
+                flux_comp.set_reference_sample(m_ma.get_reference_sample(lev, 0)->const_array(mfi),
+                                               m_ma.get_reference_sample(lev, 1)->const_array(mfi),
+                                               m_ma.get_reference_sample(lev, 2)->const_array(mfi),
+                                               m_ma.get_reference_sample(lev, 3)->const_array(mfi),
+                                               m_ma.get_reference_sample(lev, 4)->const_array(mfi));
+            }
+        }
 
         // Get derived arrays
         const auto u_star_arr = u_star[lev]->array(mfi);
@@ -1994,8 +2022,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
                 int is_land_lo = (lmask_arr) ? lmask_arr(i-1,j,0) : 1;
                 const int ihi = flux_col.i(i  ,j), jhi = flux_col.j(i  ,j);
                 const int ilo = flux_col.i(i-1,j), jlo = flux_col.j(i-1,j);
-                const bool has_land_and_flux_hi = (is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
-                const bool has_land_and_flux_lo = (is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
+                const bool has_land_and_flux_hi = (!own_drag && is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
+                const bool has_land_and_flux_lo = (!own_drag && is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
                 if (has_land_and_flux_hi || has_land_and_flux_lo) {
                     const Real rho_hi = cons_arr(i  ,j,k,Rho_comp);
                     const Real rho_lo = cons_arr(i-1,j,k,Rho_comp);
@@ -2064,8 +2092,8 @@ SurfaceLayer::compute_SurfaceLayer_bcs (const int& lev,
                 int is_land_lo = (lmask_arr) ? lmask_arr(i,j-1,0) : 1;
                 const int ihi = flux_col.i(i,j  ), jhi = flux_col.j(i,j  );
                 const int ilo = flux_col.i(i,j-1), jlo = flux_col.j(i,j-1);
-                const bool has_land_and_flux_hi = (is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
-                const bool has_land_and_flux_lo = (is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
+                const bool has_land_and_flux_hi = (!own_drag && is_land_hi == 1 && lsm_flux.valid(ihi,jhi));
+                const bool has_land_and_flux_lo = (!own_drag && is_land_lo == 1 && lsm_flux.valid(ilo,jlo));
                 if (has_land_and_flux_hi || has_land_and_flux_lo) {
                     const Real rho_hi = cons_arr(i,j  ,k,Rho_comp);
                     const Real rho_lo = cons_arr(i,j-1,k,Rho_comp);
@@ -2507,6 +2535,8 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
 
     Real eps = std::numeric_limits<amrex::Real>::epsilon();
     bool has_moisture = use_moisture;
+    const bool own_drag = m_fine_levels_own_drag && lev > 0;
+    const similarity_funs sfuns = m_sfuns;
     const int klo = m_geom[lev].Domain().smallEnd(2);
     const auto *const umm_ptr  = m_ma.get_average(lev,6); // horizontal velocity magnitude
     const auto *const zref_ptr = m_ma.get_zref(lev);     // reference height
@@ -2583,6 +2613,11 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
                 Real tau = std::sqrt( lsm_tau13_arr(li,lj,0)*lsm_tau13_arr(li,lj,0)
                                     + lsm_tau23_arr(li,lj,0)*lsm_tau23_arr(li,lj,0) );
                 u_star_arr(i,j,0) = amrex::max(std::sqrt(tau),eps);
+                if (own_drag) {
+                    // u* of the log law with this level's wind and roughness, for the given fluxes
+                    u_star_arr(i,j,0) = ustar_from_fluxes(sfuns, zref_arr(i,j,0), z0_arr(i,j,0), umm_arr(i,j,0),
+                                                          Thv, t_flux*(one + epsv*qv) + epsv*Thd*q_flux);
+                }
                 if (t_flux>=zero) {
                     t_star_arr(i,j,0) = amrex::min(-t_flux / u_star_arr(i,j,0),-eps);
                 } else {
@@ -2597,8 +2632,10 @@ SurfaceLayer::compute_sfc_params_from_lsm_fluxes (const int& lev,
                 tstv = (tstv >= zero) ? amrex::max(tstv, eps) : amrex::min(tstv, -eps);
                 olen_arr(i,j,0) = ( u_star_arr(i,j,0) * u_star_arr(i,j,0) * Thv ) /
                                   ( KAPPA * CONST_GRAV * tstv );
-                z0_arr(i,j,0)   = Compute_roughness(zref_arr(i,j,0),   olen_arr(i,j,0),
-                                                    umm_arr(i,j,0), u_star_arr(i,j,0));
+                if (!own_drag) {
+                    z0_arr(i,j,0)   = Compute_roughness(zref_arr(i,j,0),   olen_arr(i,j,0),
+                                                        umm_arr(i,j,0), u_star_arr(i,j,0));
+                }
                 if (w_star_arr) {
                     w_star_arr(i,j,0) = calc_wstar(u_star_arr(i,j,0), t_star_arr(i,j,0),
                                                    q_star_arr(i,j,0), pblh_arr(i,j,0),
@@ -3527,11 +3564,43 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
     const Real dz = m_geom[lev].CellSize(2);
     const bool have_rho_qv = cons_in.nComp() > RhoQ1_comp;
     const bool use_resistances = m_skin_moisture_resistances_lev[lev] != 0;
+    // With the two-stream balance's C1 from the soil or soil under the canopy, the soil's
+    // share of the flux, on the layout of the moisture field
+    // (erf.radiation.seb_moisture_c1_from_soil, erf.radiation.seb_soil_under_canopy).
+    MultiFab* ground_share = (use_resistances && lev < static_cast<int>(m_skin_ground_share_lev.size()))
+                           ? m_skin_ground_share_lev[lev] : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        ground_share == nullptr || (ground_share->boxArray() == moisture.boxArray() &&
+                                    ground_share->DistributionMap() == moisture.DistributionMap()),
+        "The soil's share of the latent heat is not on the layout of the skin moisture.");
+    // With the water on the leaves (erf.radiation.seb_canopy_interception), the share of
+    // the flux that leaves or enters it, on the same layout.
+    MultiFab* wet_share = (use_resistances && lev < static_cast<int>(m_skin_wet_share_lev.size()))
+                        ? m_skin_wet_share_lev[lev] : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        wet_share == nullptr || (wet_share->boxArray() == moisture.boxArray() &&
+                                 wet_share->DistributionMap() == moisture.DistributionMap() &&
+                                 wet_share->nComp() >= NumLeavesFlux),
+        "The wet leaves' share of the latent heat is not on the layout of the skin moisture.");
+    // With the snow's own flux (erf.radiation.seb_snow_direct_sublimation), the share of
+    // the flux that leaves the snow, on the same layout.
+    MultiFab* snow_share = (use_resistances && lev < static_cast<int>(m_skin_snow_share_lev.size()))
+                         ? m_skin_snow_share_lev[lev] : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        snow_share == nullptr || (snow_share->boxArray() == moisture.boxArray() &&
+                                  snow_share->DistributionMap() == moisture.DistributionMap() &&
+                                  snow_share->nComp() >= NumSnowFlux),
+        "The snow's share of the latent heat is not on the layout of the skin moisture.");
+    // The canopy resistance by Ball-Berry, written back for the output
+    // (erf.radiation.seb_stomatal_resistance).
+    MultiFab* ball_berry = (use_resistances && lev < static_cast<int>(m_skin_ball_berry_lev.size()))
+                         ? m_skin_ball_berry_lev[lev] : nullptr;
+    const auto *const tm_ptr   = m_ma.get_average(lev, 3); // reference-height theta
+    const auto *const tvm_ptr  = m_ma.get_average(lev, 5); // reference-height virtual theta
     const auto *const qvm_ptr  = m_ma.get_average(lev, 4); // reference-height mixing ratio
     const auto *const umm_ptr  = m_ma.get_average(lev, 6); // horizontal velocity magnitude
     const auto *const zref_ptr = m_ma.get_zref(lev);       // reference height
     const similarity_funs sfuns = m_sfuns;
-    constexpr Real wsmin = most_min_wind_speed; // the flux kernels' WSMIN
 
     for (MFIter mfi(*q_surf[lev]); mfi.isValid(); ++mfi)
     {
@@ -3544,59 +3613,77 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
         if (gtbx.isEmpty()) { continue; }
 
         const Box vbx = mfi.validbox();
-        const int i_lo = vbx.smallEnd(0); const int i_hi = vbx.bigEnd(0);
-        const int j_lo = vbx.smallEnd(1); const int j_hi = vbx.bigEnd(1);
+        const NearestColumn col(vbx);
 
         auto q_surf_arr = q_surf[lev]->array(mfi);
         auto lmask_arr  = (m_lmask_lev[lev][0]) ? m_lmask_lev[lev][0]->array(mfi) :
                                                   Array4<int> {};
         const auto skin_arr = skin.const_array(mfi);
         const auto moist_arr = moisture.const_array(mfi);
+        const auto r_c_arr = ball_berry ? ball_berry->array(mfi) : Array4<Real>{};
+        const auto share_arr = ground_share ? ground_share->array(mfi) : Array4<Real>{};
+        const auto wet_share_arr = wet_share ? wet_share->array(mfi) : Array4<Real>{};
+        const auto snow_share_arr = snow_share ? snow_share->array(mfi) : Array4<Real>{};
         const auto cons_arr = cons_in.const_array(mfi);
         const auto z_arr    = (z_phys_nd) ? z_phys_nd->const_array(mfi) :
                                             Array4<const Real> {};
+        const auto tm_arr   = tm_ptr->const_array(mfi);
+        const auto tvm_arr  = tvm_ptr->const_array(mfi);
         const auto qvm_arr  = qvm_ptr->const_array(mfi);
         const auto umm_arr  = umm_ptr->const_array(mfi);
         const auto zref_arr = zref_ptr->const_array(mfi);
         const auto z0_arr   = z_0[lev].const_array(mfi);
-        const auto ustar_arr = u_star[lev]->const_array(mfi);
-        const auto olen_arr = olen[lev]->const_array(mfi);
+        const auto t_surf_arr = t_surf[lev]->const_array(mfi);
+        const auto ustar_arr = u_star[lev]->array(mfi);
+        const auto olen_arr = olen[lev]->array(mfi);
+        // Present when the kernel adds w* to the wind
+        const auto pblh_arr = (m_include_wstar) ? pblh[lev]->const_array(mfi) : Array4<const Real> {};
 
         const SatMethod sat_method = SolverChoice::saturation_method;
-        ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        ParallelFor(gtbx & vbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            const int li = amrex::min(amrex::max(i, i_lo), i_hi);
-            const int lj = amrex::min(amrex::max(j, j_lo), j_hi);
-            const int is_land = (lmask_arr) ? lmask_arr(li,lj,0) : 1;
+            // The leaves' part of the flux is this call's or none: a column that leaves the
+            // kernel early (water, a failed conversion) must not keep the last step's, which
+            // the canopy water would multiply by this step's latent heat.
+            if (wet_share_arr) {
+                wet_share_arr(i,j,k,LeavesShare) = Real(0.0);
+                wet_share_arr(i,j,k,LeavesRemainder) = Real(0.0);
+            }
+            // So is the snow's part, which the snow step would take from the snow.
+            if (snow_share_arr) {
+                snow_share_arr(i,j,k,SnowShare) = Real(0.0);
+                snow_share_arr(i,j,k,SnowRemainder) = Real(0.0);
+            }
+            const int is_land = (lmask_arr) ? lmask_arr(i,j,0) : 1;
             if (!is_land) { return; }
             if (!have_rho_qv) {
-                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::no_moisture_comp, li, lj, klo);
+                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::no_moisture_comp, i, j, klo);
                 return;
             }
 
             // Surface pressure from the lowest cell, as for the skin temperature.
-            const Real rho = cons_arr(li,lj,klo,Rho_comp);
-            const Real rho_theta = cons_arr(li,lj,klo,RhoTheta_comp);
-            const Real rho_qv = cons_arr(li,lj,klo,RhoQ1_comp);
+            const Real rho = cons_arr(i,j,klo,Rho_comp);
+            const Real rho_theta = cons_arr(i,j,klo,RhoTheta_comp);
+            const Real rho_qv = cons_arr(i,j,klo,RhoQ1_comp);
             const Real delta_z = z_arr
-                ? Compute_Z_AtCellCenter(li,lj,klo,z_arr) -
-                  Compute_Z_AtWFace(li,lj,klo,z_arr)
+                ? Compute_Z_AtCellCenter(i,j,klo,z_arr) -
+                  Compute_Z_AtWFace(i,j,klo,z_arr)
                 : myhalf*dz;
-            const Real t_skin = skin_arr(li,lj,k);
-            const Real q_air = qvm_arr(li,lj,k);
+            const Real t_skin = skin_arr(i,j,k);
+            const Real q_air = qvm_arr(i,j,k);
             const auto pressure = erf_surface_temperature::diagnose_and_record_surface_pressure(
-                fail, true, li, lj, klo, rho, rho_theta, rho_qv,
+                fail, true, i, j, klo, rho, rho_theta, rho_qv,
                 true, have_rho_qv, delta_z, t_skin);
             if (pressure.error != erf_surface_temperature::SurfacePressureError::none) {
                 return;
             }
             if (!amrex::Math::isfinite(q_air)) {
-                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_q_air, li, lj, klo,
+                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_q_air, i, j, klo,
                     rho, rho_theta, rho_qv, t_skin, pressure.pressure, delta_z, q_air);
                 return;
             }
             if (!erf_surface_temperature::valid_temperature(t_skin)) {
-                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_skin_temperature, li, lj, klo,
+                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_skin_temperature, i, j, klo,
                     rho, rho_theta, rho_qv, t_skin, pressure.pressure, delta_z);
                 return;
             }
@@ -3605,32 +3692,113 @@ SurfaceLayer::fill_qsurf_with_skin_moisture (const int& lev,
 
             Real q_surf_value = Real(0.0);
             if (use_resistances) {
-                // The aerodynamic resistance the moisture flux will see (the surface_temp
-                // kernel's): the last u* and Obukhov length, or neutral before the first flux.
-                // That neutral guess takes the plane-averaged wind, not the w*-enhanced wind
-                // the kernel uses with include_wstar, so on the first step of such a run in
-                // light wind it is not the kernel's r_a; it is only a first guess, and from
-                // then on u* carries the enhancement.
-                const Real r_a = surface_layer_aerodynamic_resistance(
-                    sfuns, zref_arr(li,lj,k), z0_arr(li,lj,k), ustar_arr(li,lj,k),
-                    olen_arr(li,lj,k), umm_arr(li,lj,k), wsmin, KAPPA, bogus_large_value);
-                const Real r_c = canopy_resistance(
-                    moist_arr(li,lj,k,CanopyResistanceWithoutVPD),
-                    moist_arr(li,lj,k,VaporDeficitParameter), q_sat, q_air);
-                q_surf_value = two_source_surface_mixing_ratio(
-                    r_a, r_c, moist_arr(li,lj,k,SoilResistance),
-                    moist_arr(li,lj,k,VegetationFraction), q_sat,
-                    moist_arr(li,lj,k,GroundRelativeHumidity), q_air);
+                // The kernel's z/L depends on q_surf, and q_surf through the resistances on
+                // z/L: solve for both, and start the kernel (surface_temp) at that z/L
+                // (ERF_SkinMoistureFlux.H). Where several humidities of the canopy air
+                // balance, the search starts from the last step's, from q_surf, which the
+                // checkpoint holds. A level that a regrid makes again starts from the
+                // initial q_surf.
+                erf_skin_moisture::Sources src{};
+                src.q_sat = q_sat;
+                src.q_air = q_air;
+                src.q_surf_before = q_surf_arr(i,j,k);
+                src.f_veg = moist_arr(i,j,k,VegetationFraction);
+                src.r_soil = moist_arr(i,j,k,SoilResistance);
+                src.rh_ground = moist_arr(i,j,k,GroundRelativeHumidity);
+                src.r_u_ustar = moist_arr(i,j,k,UnderCanopyResistance);
+                src.r_c_without_vpd = moist_arr(i,j,k,CanopyResistanceWithoutVPD);
+                src.hs = moist_arr(i,j,k,VaporDeficitParameter);
+                src.use_ball_berry = static_cast<bool>(r_c_arr);
+                src.leaf_area_index = moist_arr(i,j,k,LeafAreaIndex);
+                if (r_c_arr && src.f_veg > Real(0.0)) {
+                    src.leaf = erf_ball_berry::Leaf{
+                        moist_arr(i,j,k,LeafLight), t_skin,
+                        getTgivenRandRTh(rho, rho_theta, rho_qv / rho), pressure.pressure,
+                        erf_ball_berry::leaf_relative_humidity(q_air, q_sat, RdoRv),
+                        moist_arr(i,j,k,LeafCapacity), moist_arr(i,j,k,LeafSlope),
+                        moist_arr(i,j,k,LeafMinTemperature)};
+                }
+                // With erf.radiation.seb_canopy_interception the leaves hold water: the wet
+                // part evaporates at the potential rate, and dew forms at it (NP89
+                // Eqs. 29-31). The reservoir's share field says that it is on. Not with soil
+                // under the canopy (RadChoice stops that pair), and not in a column whose
+                // leaves can hold no water (no_wet_leaves), which keeps the dry-leaf form.
+                const Real wet_fraction = moist_arr(i,j,k,WetLeafFraction);
+                if (wet_share_arr && wet_fraction >= Real(0.0)) {
+                    src.wet_leaves = wet_fraction;
+                    // The leaves give at most the water they hold over the step.
+                    const Real water_rate = moist_arr(i,j,k,WetLeafWaterRate);
+                    src.wet_limit = (water_rate >= Real(0.0) && rho > Real(0.0))
+                                  ? water_rate / rho : no_wet_leaf_limit;
+                }
+                // With erf.radiation.seb_snow_direct_sublimation the snow-covered part of
+                // the column gives vapor at the potential rate, and the soil and the canopy
+                // act on the rest (ERF_SkinMoistureFlux.H). The snow's share field says
+                // that it is on.
+                const Real snow_fraction = snow_share_arr ? moist_arr(i,j,k,SnowFraction) : Real(0.0);
+                if (snow_fraction > Real(0.0)) {
+                    src.snow_fraction = snow_fraction;
+                    src.f_veg = moist_arr(i,j,k,SnowFreeVegetationFraction);
+                    // The snow gives at most what there is of it over the step.
+                    const Real snow_rate = moist_arr(i,j,k,SnowWaterRate);
+                    src.snow_limit = (snow_rate >= Real(0.0) && rho > Real(0.0))
+                                   ? snow_rate / rho : no_snow_limit;
+                }
+                src.set_canopy_resistance();
+                const erf_skin_moisture::Air air{
+                    zref_arr(i,j,k), z0_arr(i,j,k), umm_arr(i,j,k), tm_arr(i,j,k),
+                    tvm_arr(i,j,k), t_surf_arr(i,j,k), q_air, static_cast<bool>(pblh_arr),
+                    pblh_arr ? pblh_arr(i,j,k) : Real(bogus_large_value)};
+                const auto sol = erf_skin_moisture::solve(sfuns, src, air, ustar_arr(i,j,k),
+                                                          olen_arr(i,j,k));
+                q_surf_value = sol.surface.q_surf;
+                if (r_c_arr) { r_c_arr(i,j,k,CanopyResistanceWithoutVPD) = sol.surface.r_c; }
+                if (share_arr) { share_arr(i,j,k) = sol.surface.ground_share; }
+                if (wet_share_arr) {
+                    // E_r = share E + remainder: the second term carries the leaves' flux
+                    // where it and the rest of the column's nearly cancel.
+                    wet_share_arr(i,j,k,LeavesShare) = sol.surface.wet_share;
+                    wet_share_arr(i,j,k,LeavesRemainder) = rho * sol.surface.wet_remainder;
+                }
+                if (snow_share_arr) {
+                    // E_n = share E + remainder, as for the leaves.
+                    snow_share_arr(i,j,k,SnowShare) = sol.surface.snow_share;
+                    snow_share_arr(i,j,k,SnowRemainder) = rho * sol.surface.snow_remainder;
+                }
+                // The kernel does not visit immersed columns (mask 2)
+                if (is_land == 1) {
+                    ustar_arr(i,j,k) = sol.u_star;
+                    // Finite where neutral: the near-surface diagnostics refuse an infinite L
+                    const Real l_neutral = immersed_neutral_obukhov_length;
+                    olen_arr(i,j,k) = (std::abs(sol.zeta) * l_neutral > zref_arr(i,j,k))
+                                    ? zref_arr(i,j,k) / sol.zeta : l_neutral;
+                }
             } else {
-                q_surf_value = surface_mixing_ratio(moist_arr(li,lj,k,SoilFactor), q_sat, q_air);
+                q_surf_value = surface_mixing_ratio(moist_arr(i,j,k,SoilFactor), q_sat, q_air);
             }
             if (!amrex::Math::isfinite(q_surf_value)) {
-                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_q_surf, li, lj, klo,
-                    rho, cons_arr(li,lj,klo,RhoTheta_comp), cons_arr(li,lj,klo,RhoQ1_comp),
+                erf_surface_temperature::record_conversion_failure(fail, true, erf_surface_temperature::ConversionError::bad_q_surf, i, j, klo,
+                    rho, cons_arr(i,j,klo,RhoTheta_comp), cons_arr(i,j,klo,RhoQ1_comp),
                     t_skin, pressure.pressure, delta_z, q_air);
                 return;
             }
             q_surf_arr(i,j,k) = q_surf_value;
+        });
+
+        // The halo takes the nearest valid column, after the loop that writes those
+        ParallelFor(gtbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        {
+            const int li = col.i(i);
+            const int lj = col.j(j);
+            const int is_land = (lmask_arr) ? lmask_arr(li,lj,0) : 1;
+            if ((li == i && lj == j) || !is_land) { return; }
+            q_surf_arr(i,j,k) = q_surf_arr(li,lj,k);
+            // The kernel visits the halo by the halo's own mask: water keeps its u* and L
+            const int halo_land = (lmask_arr) ? lmask_arr(i,j,0) : 1;
+            if (use_resistances && is_land == 1 && halo_land == 1) {
+                ustar_arr(i,j,k) = ustar_arr(li,lj,k);
+                olen_arr(i,j,k) = olen_arr(li,lj,k);
+            }
         });
     }
 }
@@ -4133,7 +4301,7 @@ SurfaceLayer::read_custom_roughness (const int& lev,
     // Read the file if we have it
     if (!fname.empty()) {
         // Only the ioproc reads the file
-        Gpu::HostVector<Real> m_x,m_y,m_z0;
+        Gpu::HostVector<Real> h_z0;
         if (ParallelDescriptor::IOProcessor()) {
             Print()<<"Reading MOST roughness file at level " << lev << " : " << fname << std::endl;
             std::ifstream file(fname);
@@ -4141,69 +4309,26 @@ SurfaceLayer::read_custom_roughness (const int& lev,
                 Abort("Could not open the MOST roughness file \"" + fname + "\" given as "
                       "erf.most.roughness_file_name -- please check the file name in the inputs file");
             }
-            if (is_eb) {
-                m_z0 = read_eb_roughness(file, fname, m_geom[lev], lev);
-            } else {
-                Real value1,value2,value3;
-                while(file>>value1>>value2>>value3){
-                    m_x.push_back(value1);
-                    m_y.push_back(value2);
-                    m_z0.push_back(value3);
-                }
-
-                AMREX_ALWAYS_ASSERT(m_x.size() == m_y.size());
-                AMREX_ALWAYS_ASSERT(m_x.size() == m_z0.size());
-
-                if (m_x.empty()) {
-                    Abort("The MOST roughness file \"" + fname + "\" holds no (x, y, z0) triples");
-                }
-            }
-            file.close();
+            h_z0 = read_roughness_file(file, fname, m_geom[lev], lev);
         }
 
         // Broadcast the whole domain to every rank
         int ioproc = ParallelDescriptor::IOProcessorNumber();
-        int nnode = static_cast<int>(m_z0.size());
-        ParallelDescriptor::Bcast(&nnode, 1, ioproc);
-
-        if (!ParallelDescriptor::IOProcessor()) {
-            if (!is_eb) {
-                m_x.resize(nnode);
-                m_y.resize(nnode);
-            }
-            m_z0.resize(nnode);
-        }
-        if (!is_eb) {
-            ParallelDescriptor::Bcast(m_x.data() , nnode, ioproc);
-            ParallelDescriptor::Bcast(m_y.data() , nnode, ioproc);
-        }
-        ParallelDescriptor::Bcast(m_z0.data(), nnode, ioproc);
-
-        // The loop below indexes the file's values as nodes of this level's grid, so a file
-        // holding fewer values than the grid has nodes would be read past its end
-        if (!is_eb) {
-            const Box& dom = m_geom[lev].Domain();
-            const int nnode_needed = dom.bigEnd(0) + dom.bigEnd(1) * (dom.length(0)+1) + 1;
-            if (nnode < nnode_needed) {
-                Abort("The MOST roughness file \"" + fname + "\" holds " + std::to_string(nnode) +
-                      " values but the grid at level " + std::to_string(lev) + " needs at least " +
-                      std::to_string(nnode_needed) + " -- is this file written for this grid?");
-            }
-        }
+        const Box& dom = m_geom[lev].Domain();
+        const int nx = dom.length(0);
+        const int nvalues = nx * dom.length(1);
+        h_z0.resize(nvalues);
+        ParallelDescriptor::Bcast(h_z0.data(), nvalues, ioproc);
 
         // Copy data to the GPU
-        Gpu::DeviceVector<Real> d_x(is_eb ? 0 : nnode),d_y(is_eb ? 0 : nnode),d_z0(nnode);
-        if (!is_eb) {
-            Gpu::copy(Gpu::hostToDevice, m_x.begin(), m_x.end(), d_x.begin());
-            Gpu::copy(Gpu::hostToDevice, m_y.begin(), m_y.end(), d_y.begin());
-        }
-        Gpu::copy(Gpu::hostToDevice, m_z0.begin(), m_z0.end(), d_z0.begin());
-        Real* xp  = d_x.data();
-        Real* yp  = d_y.data();
-        Real* z0p = d_z0.data();
+        Gpu::DeviceVector<Real> d_z0(nvalues);
+        Gpu::copy(Gpu::hostToDevice, h_z0.begin(), h_z0.end(), d_z0.begin());
+        const Real* z0p = d_z0.data();
 
         // Each rank populates its z_0[lev] MultiFab.
-        const int klo = m_geom[lev].Domain().smallEnd(2);
+        const int klo = dom.smallEnd(2);
+        const int ilo = dom.smallEnd(0), ihi = dom.bigEnd(0);
+        const int jlo = dom.smallEnd(1), jhi = dom.bigEnd(1);
         for (MFIter mfi(z_0[lev]); mfi.isValid(); ++mfi)
         {
             // EB roughness extends through the entire FAB, including vertical ghosts.
@@ -4212,55 +4337,16 @@ SurfaceLayer::read_custom_roughness (const int& lev,
 
             if (!is_eb && gtbx.smallEnd(2) != klo) { continue; }
 
-            // Match the horizontal roughness map at the legacy node-like coordinates.
-            Real tol = Real(1.0e-4);
-            auto dx = m_geom[lev].CellSizeArray();
-            auto ProbLoArr = m_geom[lev].ProbLoArray();
-            int ilo = m_geom[lev].Domain().smallEnd(0);
-            int jlo = m_geom[lev].Domain().smallEnd(1);
-            int ihi = m_geom[lev].Domain().bigEnd(0);
-            int jhi = m_geom[lev].Domain().bigEnd(1);
-            const int file_i_offset = is_eb ? ilo : 0;
-            const int file_j_offset = is_eb ? jlo : 0;
-            const int file_stride = is_eb ? ihi-ilo+1 : ihi-ilo+2;
-
             Array4<Real> const& z0_arr = z_0[lev].array(mfi);
-            ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            ParallelFor(gtbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
                 // Clip indices for ghost-cells
-                int ii = amrex::Clamp(i,ilo,ihi) - file_i_offset;
-                int jj = amrex::Clamp(j,jlo,jhi) - file_j_offset;
-                const int roughness_k = is_eb ? k : klo;
-                const int inode = ii + jj * file_stride;
-                if (is_eb) {
-                    // Coverage and values were validated and ordered on the I/O rank.
-                    z0_arr(i,j,k) = z0p[inode];
-                    return;
-                }
-
-                // Location of nodes
-                Real x = ProbLoArr[0]  + ii  * dx[0];
-                Real y = ProbLoArr[1]  + jj  * dx[1];
-                if (std::sqrt(amrex::Math::powi<2>(x-xp[inode])+amrex::Math::powi<2>(y-yp[inode])) < tol) {
-                    z0_arr(i,j,roughness_k) = z0p[inode];
-                } else {
-                    // Unexpected list order, do brute force search
-                    Real z0loc = zero;
-                    bool found = false;
-                    for (int n=0; n<nnode; ++n) {
-                        Real delta=std::sqrt(amrex::Math::powi<2>(x-xp[n])+amrex::Math::powi<2>(y-yp[n]));
-                        if (delta < tol) {
-                            found = true;
-                            z0loc = z0p[n];
-                            break;
-                        }
-                    }
-                    AMREX_ASSERT_WITH_MESSAGE(found, "Location read from terrain file does not match the grid!");
-                    amrex::ignore_unused(found);
-                    z0_arr(i,j,roughness_k) = z0loc;
-                }
+                const int ii = amrex::Clamp(i,ilo,ihi) - ilo;
+                const int jj = amrex::Clamp(j,jlo,jhi) - jlo;
+                z0_arr(i,j,(is_eb ? k : klo)) = z0p[ii + jj*nx];
             });
         } // mfi
+        Gpu::streamSynchronize(); // d_z0 is freed here
     } else {
         AMREX_ALWAYS_ASSERT(lev > 0);
 
@@ -4281,6 +4367,11 @@ SurfaceLayer::read_custom_roughness (const int& lev,
         // coarse patch and its z slopes.
         if (!is_eb) { ratio[2] = 1; }
 
+        // With erf.noahmp_land_from_level0 a finer level keeps its roughness, while level 0's
+        // follows its land model: take the file's own values, or a level remade during the run
+        // would get another roughness than it had
+        const MultiFab& z0_crse = m_z0_file.ok() ? m_z0_file : z_0[0];
+
         // Interpolate from the coarsest grid. InterpFromCoarseLevel copies z_0[0] onto
         // coarse patches laid out like the fine boxes and fills the physical ghosts; a raw
         // MFInterpolater::interp call would need z_0[0] to share z_0[lev]'s box ownership,
@@ -4290,7 +4381,7 @@ SurfaceLayer::read_custom_roughness (const int& lev,
         PhysBCFunct<GpuBndryFuncFab<FabFillNoOp>>
             cbc(m_geom[0], bcr, bndry_func), fbc(m_geom[lev], bcr, bndry_func);
         InterpFromCoarseLevel(z_0[lev], z_0[lev].nGrowVect(), Real(0.0),
-                             z_0[0], 0, 0, 1, m_geom[0], m_geom[lev],
+                             z0_crse, 0, 0, 1, m_geom[0], m_geom[lev],
                              cbc, 0, fbc, 0, ratio, interp, bcr, 0);
     }
 
@@ -4299,6 +4390,11 @@ SurfaceLayer::read_custom_roughness (const int& lev,
     // does not fill a roughness that is never rewritten, so fill them here once
     if (m_terrain_type == TerrainType::EB || m_face.coordDir() == 2) {
         fill_planar_boundary(lev, z_0[lev]);
+    }
+
+    if (lev == 0 && m_fine_levels_own_drag) {
+        m_z0_file.define(z_0[0].boxArray(), z_0[0].DistributionMap(), 1, z_0[0].nGrowVect());
+        MultiFab::Copy(m_z0_file, z_0[0], 0, 0, 1, z_0[0].nGrowVect());
     }
 }
 

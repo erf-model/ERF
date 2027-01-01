@@ -338,6 +338,38 @@ public:
     Read_Lsm_Restart (const int& lev, const std::string& dir) { m_lsm_model[lev]->Read_Lsm_Restart(dir); }
 
     void
+    Read_Lsm_Restart (const int& lev, const std::string& dir, const amrex::Vector<int>& nest_file_slots)
+    {
+        m_lsm_model[lev]->Read_Lsm_Restart(dir, nest_file_slots);
+    }
+
+    std::vector<erf_wrf_nest::NoahmpRestartEntry>
+    Get_Lsm_Restart_Entries (const int& lev) const
+    {
+        if (lev < 0 || lev >= static_cast<int>(m_lsm_model.size()) || !m_lsm_model[lev]) {
+            return {};
+        }
+        return m_lsm_model[lev]->Get_Lsm_Restart_Entries();
+    }
+
+    void
+    Set_WRF_Nest_Hierarchy (const erf_wrf_nest::WRFNestHierarchy* hierarchy)
+    {
+        for (auto& model : m_lsm_model) {
+            if (model) { model->Set_WRF_Nest_Hierarchy(hierarchy); }
+        }
+    }
+
+    // ERF::nc_init_file_start: when each nest init file starts, relative to level 0
+    void
+    Set_Nest_Start_Times (const amrex::Vector<amrex::Vector<double>>* nest_start_times)
+    {
+        for (auto& model : m_lsm_model) {
+            if (model) { model->Set_Nest_Start_Times(nest_start_times); }
+        }
+    }
+
+    void
     Plot_Lsm_Data (const PlotFileType plotfile_type,
                    double time,
                    const amrex::Vector<int> &level_steps,
@@ -427,6 +459,11 @@ public:
                                  const amrex::Vector<amrex::Vector<std::unique_ptr<amrex::iMultiFab>>>& lmask_in)
     {
         m_lsm_model[lev]->set_terrain_inputs(sst_in[lev], lmask_in[lev]);
+    }
+
+    void set_LSM_latitude_input (const int& lev, const amrex::MultiFab* latitude_in)
+    {
+        m_lsm_model[lev]->set_latitude_input(latitude_in);
     }
 
     template<class SurfModelType>

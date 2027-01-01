@@ -202,6 +202,10 @@ Configuring 3D output
      - Also write the native staggered velocity components.
      - Boolean
      - ``false``
+   * - ``erf.plot_face_perturbations``
+     - Also write ``pert_w_stag`` in the staggered vertical-velocity plotfile; requires ``erf.plot_face_vels = true``.
+     - Boolean
+     - ``false``
 
 Example:
 

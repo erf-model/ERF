@@ -60,25 +60,83 @@ TEST(MOSTAverageZref, StretchedCellCenters)
     EXPECT_NEAR(c0, Real( 5.0), tol);
     EXPECT_NEAR(c1, Real(15.5), tol);
 
-    // A height on a cell center selects that cell
-    EXPECT_EQ(MOSTAverage::k_index_below(z, c0 - Real(0.01)), -1);
-    EXPECT_EQ(MOSTAverage::k_index_below(z, c0),               0);
-    EXPECT_EQ(MOSTAverage::k_index_below(z, Real(10.0)),       0);
-    EXPECT_EQ(MOSTAverage::k_index_below(z, c1 - Real(0.01)),  0);
-    EXPECT_EQ(MOSTAverage::k_index_below(z, c1),               1);
-    EXPECT_EQ(MOSTAverage::k_index_below(z, Real(55.4)),       4);
-    EXPECT_EQ(MOSTAverage::k_index_below(z, Real(1.0e6)),     39);
+    // The cell that holds a height is selected; a height on a face keeps the cell
+    // nearer the wall, and one below the first cell center is in the first cell
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, Real(0.01),       false), 0);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, c0,               false), 0);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, Real(10.0),       false), 0);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, Real(10.01),      false), 1);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, c1 - Real(0.01),  false), 1);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, c1,               false), 1);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, Real(55.4),       false), 4);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, Real(1.0e6),      false), 39);
+
+    // From the top wall: distances are measured down from the top of the column,
+    // and a distance on a face keeps the cell nearer the top
+    const Real dtop = z[40] - z[39];
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, Real(0.01),           true), 39);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, dtop,                 true), 39);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, dtop + Real(0.01),    true), 38);
+    EXPECT_EQ(MOSTAverage::k_index_holding(z, z[40] - Real(5.0),    true), 0);
 }
 
 // On a uniform column the index matches the uniform-mesh formula
-// floor(zref/dz - 1/2) used for ConstantDz
-TEST(MOSTAverageZref, UniformMatchesFloor)
+// ceil(zref/dz) - 1 used for ConstantDz
+TEST(MOSTAverageZref, UniformMatchesCeil)
 {
     const Real dz = Real(10.0);
     const auto z = stretched_levels(20, dz, Real(1.0));
-    for (Real zq : {Real(5.0), Real(7.5), Real(10.0), Real(14.99), Real(15.0), Real(33.3), Real(195.0)}) {
-        const int lk_floor = static_cast<int>(std::floor(zq / dz - Real(0.5)));
-        EXPECT_EQ(MOSTAverage::k_index_below(z, zq), lk_floor) << "zq = " << zq;
+    for (Real zq : {Real(2.5), Real(5.0), Real(7.5), Real(10.0), Real(14.99), Real(15.0), Real(33.3), Real(195.0), Real(200.0)}) {
+        const int lk_ceil = static_cast<int>(std::ceil(zq / dz)) - 1;
+        EXPECT_EQ(MOSTAverage::k_index_holding(z, zq, false), lk_ceil) << "zq = " << zq;
+        EXPECT_EQ(MOSTAverage::k_index_holding(z, zq, true), 19 - lk_ceil) << "zq = " << zq;
+    }
+}
+
+// A distance typed as a face belongs to the cell nearer the wall even when the stored
+// face, a difference of levels on a raised base or refined from coarser levels, rounds
+// just below it (#5709 review: with an exact comparison about 10 % of the faces on such
+// columns landed one cell up). The typed distance is the same face on a column built
+// from zero, as a user would write it.
+TEST(MOSTAverageZref, RoundedFacesSelectTheCellNearerTheWall)
+{
+    // Levels computed as base + k dz on a raised base
+    {
+        const int nz = 60;
+        Vector<Real> z(nz+1);
+        for (int k = 0; k <= nz; ++k) { z[k] = Real(300.0) + static_cast<Real>(k) * Real(0.1); }
+        for (int m = 1; m < nz; ++m) {
+            const Real dist = static_cast<Real>(m) * Real(0.1);
+            EXPECT_EQ(MOSTAverage::k_index_holding(z, dist, false), m - 1) << "m = " << m;
+            EXPECT_EQ(MOSTAverage::k_index_holding(z, dist, true), nz - m) << "m = " << m;
+        }
+    }
+    // A stretched column on a raised base, refined by 2 and 3 as for a finer level
+    for (const int ratio : {2, 3}) {
+        const int nzc = 30;
+        Vector<Real> zc(nzc+1), zc0(nzc+1);
+        zc[0] = Real(1234.5);
+        zc0[0] = Real(0.0);
+        Real dz = Real(10.0);
+        for (int i = 1; i <= nzc; ++i) {
+            zc[i]  = zc[i-1]  + dz;
+            zc0[i] = zc0[i-1] + dz;
+            dz *= Real(1.1);
+        }
+        const int nz = ratio * nzc;
+        Vector<Real> z(nz+1), z0(nz+1);
+        for (int i = 0; i < nzc; ++i) {
+            for (int j = 0; j < ratio; ++j) {
+                z [ratio*i+j] = zc [i] + static_cast<Real>(j) * (zc [i+1] - zc [i]) / static_cast<Real>(ratio);
+                z0[ratio*i+j] = zc0[i] + static_cast<Real>(j) * (zc0[i+1] - zc0[i]) / static_cast<Real>(ratio);
+            }
+        }
+        z[nz]  = zc[nzc];
+        z0[nz] = zc0[nzc];
+        for (int f = 1; f < nz; ++f) {
+            EXPECT_EQ(MOSTAverage::k_index_holding(z, z0[f], false), f - 1)
+                << "ratio = " << ratio << ", face " << f;
+        }
     }
 }
 

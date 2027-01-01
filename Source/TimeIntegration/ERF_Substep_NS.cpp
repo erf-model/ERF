@@ -2,6 +2,8 @@
 #include <ERF_TI_fast_headers.H>
 #include "ERF_Constants.H"
 
+#include <limits>
+
 using namespace amrex;
 
 /**
@@ -41,6 +43,7 @@ using namespace amrex;
  * @param[in   ]  l_real_bc
  * @param[inout]  cf_fluxes coarse/fine face fluxes: recorded here on a coarse level, imposed on a fine one
  * @param[in   ]  lateral_walls whether the xlo, xhi, ylo and yhi faces are walls (zero normal velocity)
+ * @param[in   ]  l_verlet the first substep of the RK stage takes half a kick of the x- and y-momenta (erf.substep_verlet)
  */
 
 void erf_substep_NS (int step, int nrk,
@@ -76,7 +79,8 @@ void erf_substep_NS (int step, int nrk,
                      const Real l_damp_coef,
                      const Real beta_d,
                      const CFFaceFluxes& cf_fluxes,
-                     const GpuArray<bool,4>& lateral_walls)
+                     const GpuArray<bool,4>& lateral_walls,
+                     bool l_verlet)
 {
     //
     // NOTE: for step > 0, S_data and S_prev point to the same MultiFab data!!
@@ -152,6 +156,11 @@ void erf_substep_NS (int step, int nrk,
     // This will hold the new x- and y-momenta temporarily (so that we don't overwrite values we need when tiling)
     MultiFab temp_cur_xmom(S_stage_data[IntVars::xmom].boxArray(),S_stage_data[IntVars::xmom].DistributionMap(),1,0);
     MultiFab temp_cur_ymom(S_stage_data[IntVars::ymom].boxArray(),S_stage_data[IntVars::ymom].DistributionMap(),1,0);
+
+    // The step of the kick of the x- and y-momenta: with l_verlet, half of it in the first substep
+    // of the RK stage, so that the momentum of each substep, which gives the fluxes of rho and
+    // (rho theta) over the substep, sits at its middle (verlet_closing_kick gives the other half)
+    const Real dtau_kick = (l_verlet && step == 0) ? myhalf * dtau : dtau;
 
     // We assume that in the first step (nrk == 0) we are only doing one substep.
     AMREX_ALWAYS_ASSERT(nrk > 0 || step == 0);
@@ -249,6 +258,15 @@ void erf_substep_NS (int step, int nrk,
 
         const Array4<Real>& theta_extrap = extrap.array(mfi);
 
+        // On the x- and y- coarse/fine faces of a fine level, which advances them itself, the
+        // gradient from the first fine cell to the coarse cell outside (ERF_CFFineMomentum.cpp)
+        const bool has_cmp_x = (cf_fluxes.cmp[0] != nullptr);
+        const bool has_cmp_y = (cf_fluxes.cmp[1] != nullptr);
+        const Array4<const Real> cmp_x = (has_cmp_x) ? cf_fluxes.cmp[0]->const_array(mfi) : Array4<const Real>{};
+        const Array4<const Real> cmp_y = (has_cmp_y) ? cf_fluxes.cmp[1]->const_array(mfi) : Array4<const Real>{};
+        const Real cmp_dxi = dxi * cf_fluxes.cmp_fac[0];
+        const Real cmp_dyi = dyi * cf_fluxes.cmp_fac[1];
+
         // Map factors
         const Array4<const Real>& mf_ux = mapfac[MapFacType::u_x]->const_array(mfi);
         const Array4<const Real>& mf_uy = mapfac[MapFacType::u_y]->const_array(mfi);
@@ -281,7 +299,7 @@ void erf_substep_NS (int step, int nrk,
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 Real h_zeta = dz_ptr[k] * dzi;
-                Real new_drho_u = dtau * slow_rhs_rho_u(i,j,k) + dtau * xmom_src_arr(i,j,k);
+                Real new_drho_u = dtau_kick * slow_rhs_rho_u(i,j,k) + dtau_kick * xmom_src_arr(i,j,k);
                 if ((wall_xlo && i == ilo) || (wall_xhi && i == ihi)) { new_drho_u = zero; }
                 avg_xmom_arr(i,j,k) += facinv * new_drho_u * h_zeta / mf_uy(i,j,0);
                 temp_cur_xmom_arr(i,j,k) = stage_xmom(i,j,k) + new_drho_u;
@@ -289,7 +307,7 @@ void erf_substep_NS (int step, int nrk,
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 Real h_zeta = dz_ptr[k] * dzi;
-                Real new_drho_v = dtau * slow_rhs_rho_v(i,j,k) + dtau * ymom_src_arr(i,j,k);
+                Real new_drho_v = dtau_kick * slow_rhs_rho_v(i,j,k) + dtau_kick * ymom_src_arr(i,j,k);
                 if ((wall_ylo && j == jlo) || (wall_yhi && j == jhi)) { new_drho_v = zero; }
                 avg_ymom_arr(i,j,k) += facinv * new_drho_v * h_zeta / mf_vx(i,j,0);
                 temp_cur_ymom_arr(i,j,k) = stage_ymom(i,j,k) + new_drho_v;
@@ -301,6 +319,13 @@ void erf_substep_NS (int step, int nrk,
                 // Add (negative) gradient of (rho theta) multiplied by lagged "pi"
                 Real gpx = (l_real_bc && (level==0) && (i==ilo || i==ihi)) ? Real(0.) :
                   (theta_extrap(i,j,k) - theta_extrap(i-1,j,k))*dxi;
+                if (has_cmp_x) {
+                    if (cmp_x(i,j,k,1) > myhalf) {
+                        gpx = (theta_extrap(i,j,k) - cmp_x(i,j,k,0)) * cmp_dxi;
+                    } else if (cmp_x(i,j,k,1) < -myhalf) {
+                        gpx = (cmp_x(i,j,k,0) - theta_extrap(i-1,j,k)) * cmp_dxi;
+                    }
+                }
                 gpx *= mf_ux(i,j,0);
 
                 Real q = (l_use_moisture) ? myhalf * (qt_arr(i,j,k) + qt_arr(i-1,j,k)) : zero;
@@ -309,8 +334,8 @@ void erf_substep_NS (int step, int nrk,
                 Real fast_rhs_rho_u = -Gamma * R_d * pi_c * gpx / (one + q);
 
                 Real new_drho_u = prev_xmom(i,j,k) - stage_xmom(i,j,k)
-                                + dtau * fast_rhs_rho_u + dtau * slow_rhs_rho_u(i,j,k)
-                                + dtau * xmom_src_arr(i,j,k);
+                                + dtau_kick * fast_rhs_rho_u + dtau_kick * slow_rhs_rho_u(i,j,k)
+                                + dtau_kick * xmom_src_arr(i,j,k);
                 if ((wall_xlo && i == ilo) || (wall_xhi && i == ihi)) { new_drho_u = zero; }
 
                 Real h_zeta = dz_ptr[k] * dzi;
@@ -323,6 +348,13 @@ void erf_substep_NS (int step, int nrk,
                 // Add (negative) gradient of (rho theta) multiplied by lagged "pi"
                 Real gpy = (l_real_bc && (level==0) && (j==jlo || j==jhi)) ? Real(0.) :
                   (theta_extrap(i,j,k) - theta_extrap(i,j-1,k))*dyi;
+                if (has_cmp_y) {
+                    if (cmp_y(i,j,k,1) > myhalf) {
+                        gpy = (theta_extrap(i,j,k) - cmp_y(i,j,k,0)) * cmp_dyi;
+                    } else if (cmp_y(i,j,k,1) < -myhalf) {
+                        gpy = (cmp_y(i,j,k,0) - theta_extrap(i,j-1,k)) * cmp_dyi;
+                    }
+                }
                 gpy *= mf_vy(i,j,0);
 
                 Real q = (l_use_moisture) ? myhalf * (qt_arr(i,j,k) + qt_arr(i,j-1,k)) : zero;
@@ -331,8 +363,8 @@ void erf_substep_NS (int step, int nrk,
                 Real fast_rhs_rho_v = -Gamma * R_d * pi_c * gpy / (one + q);
 
                 Real new_drho_v = prev_ymom(i,j,k) - stage_ymom(i,j,k)
-                                + dtau * fast_rhs_rho_v + dtau * slow_rhs_rho_v(i,j,k)
-                                + dtau * ymom_src_arr(i,j,k);
+                                + dtau_kick * fast_rhs_rho_v + dtau_kick * slow_rhs_rho_v(i,j,k)
+                                + dtau_kick * ymom_src_arr(i,j,k);
                 if ((wall_ylo && j == jlo) || (wall_yhi && j == jhi)) { new_drho_v = zero; }
 
                 Real h_zeta = dz_ptr[k] * dzi;
@@ -342,8 +374,10 @@ void erf_substep_NS (int step, int nrk,
             });
         } // nrk > 0 and/or step > 0
 
-        // On the coarse/fine faces of a fine level, the coarse level's flux over this substep
-        // (CFFaceFluxes) in place of the level's own
+        // On the coarse/fine faces of a fine level under one-way coupling, the coarse level's flux
+        // over this substep (CFFaceFluxes) in place of the level's own.  Under two-way coupling the
+        // fine level advances its x- and y- coarse/fine faces above, with the composite gradient
+        // (CFFaceFluxes::cmp), and only its z-faces take the coarse fluxes (ERF_CFFluxHistory.cpp)
         for (int dir = 0; dir < 2; ++dir) {
             if (!cf_fluxes.tgt[dir]) { continue; }
             const Box& fbx = (dir == 0) ? tbx : tby;
@@ -353,10 +387,14 @@ void erf_substep_NS (int step, int nrk,
             const Array4<const Real>& mf = (dir == 0) ? mf_uy : mf_vx;
             ParallelFor(fbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
+                // The map factor is positive on every face. The floor keeps the division valid
+                // where an optimized CPU build evaluates the branch on faces that do not take
+                // it, with zeros loaded in place of their values.
+                const Real m = amrex::max(mf(i,j,0), std::numeric_limits<Real>::min());
                 if (tgt(i,j,k,1) > myhalf) {
-                    Real new_mom = tgt(i,j,k,0) * mf(i,j,0);
+                    Real new_mom = tgt(i,j,k,0) * m;
                     Real h_zeta  = dz_ptr[k] * dzi;
-                    avg(i,j,k) += facinv * (new_mom - cur(i,j,k)) * h_zeta / mf(i,j,0);
+                    avg(i,j,k) += facinv * (new_mom - cur(i,j,k)) * h_zeta / m;
                     cur(i,j,k)  = new_mom;
                 }
             });
@@ -712,8 +750,8 @@ void erf_substep_NS (int step, int nrk,
         // We only add to the flux registers in the final RK step
         if (l_reflux) {
             int strt_comp_reflux = 0;
-            // rho and (rho theta); only (rho theta) is refluxed (see ERF::post_timestep), since the
-            // coarse/fine faces of a fine level carry the coarse mass flux (CFFaceFluxes)
+            // rho and (rho theta); rho is refluxed only where the fine level advances its x- and y-
+            // coarse/fine faces itself (ERF_CFFineMomentum.cpp, ERF::synchronize_with_finer)
             int  num_comp_reflux = 2;
             if (level < finest_level) {
                 fr_as_crse->CrseAdd(mfi,

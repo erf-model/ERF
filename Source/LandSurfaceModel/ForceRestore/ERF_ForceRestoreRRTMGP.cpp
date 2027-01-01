@@ -65,10 +65,18 @@ ForceRestoreRRTMGP::radiation_inputs (int lev)
 }
 
 void
-ForceRestoreRRTMGP::capture (int lev, const MultiFab& rad_fluxes, int k_sfc)
+ForceRestoreRRTMGP::capture (int lev, const MultiFab& rad_fluxes, int k_sfc,
+                             const MultiFab* sw_down, int sw_comp)
 {
     if (!held(lev)) { return; }
     MultiFab& dst = *m_down[lev];
+    if (sw_down != nullptr) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(sw_down->boxArray() == dst.boxArray() &&
+                                         sw_down->DistributionMap() == dst.DistributionMap() &&
+                                         sw_comp >= 0 && sw_comp < sw_down->nComp(),
+            "ForceRestoreRRTMGP::capture: the corrected shortwave of level " + std::to_string(lev) +
+            " is laid out differently from the ground's fields");
+    }
     // The ground's 2D fields are indexed with the MFIter of the 3D state (ForceRestoreLand
     // keeps them on the same boxes and ranks), so the two must be laid out alike.
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rad_fluxes.nComp() >= 4 &&
@@ -92,9 +100,11 @@ ForceRestoreRRTMGP::capture (int lev, const MultiFab& rad_fluxes, int k_sfc)
         const Box& bx = mfi.tilebox();
         const auto d = dst.array(mfi);
         const auto f = rad_fluxes.const_array(mfi);
+        const bool corrected = sw_down != nullptr;
+        const auto c = corrected ? sw_down->const_array(mfi, sw_comp) : Array4<const Real>{};
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            d(i, j, k, SW_DOWN) = f(i, j, k_sfc, 1);
+            d(i, j, k, SW_DOWN) = corrected ? c(i, j, k) : f(i, j, k_sfc, 1);
             d(i, j, k, LW_DOWN) = f(i, j, k_sfc, 3);
         });
     }

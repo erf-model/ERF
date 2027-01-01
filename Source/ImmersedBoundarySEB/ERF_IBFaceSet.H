@@ -218,7 +218,7 @@ public:
     /**
      * For erf.ibseb.ground_view_shadow: keep, for every face, the columns its ground
      * rays land in (the rays of compute_view_fractions(), which calls this), so that
-     * each step only the rays from those columns toward the sun are cast
+     * each step the level's ground-shadow field is read at those columns only
      * (ibseb::ground_view_lit()). The distinct columns are kept with the number of rays
      * that land in each, 8 bytes per column. Found in one pass over the rays, so the
      * columns and the counts cannot disagree.
@@ -407,6 +407,10 @@ public:
      * at or below the horizon; 0 where the sun reaches the ground. A column under a
      * building, or under an overhang, is in shadow. One ray per column, so a column is
      * shaded or not, as a face is.
+     *
+     * The shadow is the level's one ground-shadow field (update_column_shadow()): with
+     * erf.ibseb.ground_view_shadow, the compute_shortwave() of the same sun has cast it
+     * already for the faces' sunlit ground view, and it is copied here, not cast again.
      * @param[out] shadow A 2D field (k = 0) on the level's grids flattened in z; its
      *                    valid cells are written.
      * @param latitude,longitude WRF column coordinates when present. With
@@ -415,7 +419,7 @@ public:
      */
     void compute_ground_shadow (amrex::MultiFab& shadow,
                                 const amrex::MultiFab* latitude = nullptr,
-                                const amrex::MultiFab* longitude = nullptr) const;
+                                const amrex::MultiFab* longitude = nullptr);
 
     /**
      * The highest interface of the level's vertical grid that any of its faces
@@ -588,8 +592,24 @@ public:
     amrex::Gpu::DeviceVector<int> d_roof_face;   ///< fill_roofs(): the roof faces (indices into the face arrays), fab by fab
     std::vector<int> m_roof_fab_start;           ///< fill_roofs(): fab n owns the entries [m_roof_fab_start[n], m_roof_fab_start[n+1]) of d_roof_face
     bool m_roof_faces_built = false;             ///< d_roof_face has been built since build()
-    amrex::MultiFab m_gnd_patch;     ///< compute_ground_walls(): per rank, the box of the columns its faces' landings reach (k = 0), GW_NCOMP components
-    bool m_gnd_patch_built = false;  ///< m_gnd_patch has been sized since the ray map was built
+    amrex::BoxArray m_land_ba;              ///< build_landing_layout(): per rank, the box of the columns its faces' landings reach (k = 0)
+    amrex::DistributionMapping m_land_dm;   ///< The rank of each box of m_land_ba
+    bool m_land_layout_built = false;       ///< m_land_ba has been found since the ray map was built
+    amrex::MultiFab m_gnd_patch;     ///< compute_ground_walls(): the walls' sums on m_land_ba, GW_NCOMP components
+    /// The level's one ground-shadow field (update_column_shadow()): 1 where the ground of a
+    /// column of the level's boxes is in the buildings' shadow, else 0; k = 0, on the level's
+    /// grids flattened in z. Read by the two-stream ground balance (compute_ground_shadow())
+    /// and, through m_lit_patch, by the faces' sunlit ground view. Not state: cast once per
+    /// sun (m_sun_epoch, one per compute_shortwave() call) and reused by both readers.
+    amrex::MultiFab m_col_shadow;
+    /// m_col_shadow on m_land_ba, for the faces' landings (erf.ibseb.ground_view_shadow);
+    /// -1 in a column the level's boxes do not cover (the faces cast their own ray there).
+    amrex::MultiFab m_lit_patch;
+    long m_sun_epoch = 0;                   ///< compute_shortwave() calls so far: one sun per call
+    long m_col_shadow_epoch = -1;           ///< The epoch m_col_shadow was cast in (-1: not cast)
+    const amrex::MultiFab* m_col_shadow_lat = nullptr;  ///< The latitude it was cast with (nullptr: one sun)
+    const amrex::MultiFab* m_col_shadow_lon = nullptr;  ///< The longitude it was cast with
+    long m_lit_patch_epoch = -1;            ///< The epoch of the m_col_shadow that m_lit_patch holds
     bool m_landings_built = false;   ///< build_ground_landings() has run since build()
     // Fluxes of the current step [W/m2]: SW_abs and LW_net positive into the
     // face, H, LE and G positive out of it:
@@ -694,7 +714,29 @@ public:
      */
     void build_ray_map (const std::vector<const IBFaceSet*>& below);
 
+    /**
+     * Cast the level's one ground-shadow field, m_col_shadow, for the sun of the last
+     * compute_shortwave() (one sun, or each column's own with @p latitude and
+     * @p longitude and sun_mode = two_stream): from the center of the ground of every
+     * column of the level's boxes, the walk of ibseb::ray_blocked() on the rank's ray
+     * map. Cast once per sun: a second call with the same sun and coordinates does
+     * nothing. With @p for_faces, also copy it onto m_lit_patch, the columns the
+     * faces' ground rays land in (ParallelCopy, collective). Every rank calls it
+     * together.
+     *
+     * Public because it launches a GPU lambda, which nvcc rejects in a
+     * private member function.
+     */
+    void update_column_shadow (const amrex::MultiFab* latitude, const amrex::MultiFab* longitude, bool for_faces);
+
 private:
+    /**
+     * Find m_land_ba and m_land_dm, every rank's box of the columns its faces' ground
+     * rays land in (a landing is a column of the ray map's patch, wrapped where the
+     * patch spans the domain), once per ray map. Collective.
+     */
+    void build_landing_layout ();
+
     IBSEBParams m_params;          ///< Copy of the inputs
     int m_lev   = 0;               ///< AMR level, for reports
     int m_qv_comp = -1;            ///< State component of rho qv, -1 without a moisture model

@@ -141,6 +141,8 @@ def write_ibseb_terrain_case():
     ground = 2.0 * (i + 0.5)
     skin = np.full((NY, NX), RAD_T_SFC)
     landmask = np.ones((NY, NX))
+    building_heights = np.zeros((NY, NX))
+    building_heights[3:5, 5:7] = 40.0
 
     with nc.Dataset("wrfinput_d01", "w", format="NETCDF4_CLASSIC") as ds:
         for name, size in (
@@ -187,6 +189,7 @@ def write_ibseb_terrain_case():
                             ("MAPFAC_M", 1.0), ("SST", SST)):
             put(name, xy, value)
         put("HGT", xy, ground[None, ...])
+        put("building_heights", xy, building_heights[None, ...])
         put("TSK", xy, skin[None, ...])
         put("LANDMASK", xy, landmask[None, ...])
         put("MAPFAC_U", ("Time", "south_north", "west_east_stag"), 1.0)

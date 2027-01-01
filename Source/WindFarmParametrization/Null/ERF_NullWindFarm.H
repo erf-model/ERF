@@ -108,6 +108,14 @@ public:
         m_blade_pitch = blade_pitch;
     }
 
+    //! Whether the next call to advance writes the power output. ERF::Advance sets this to
+    //! true only on level 0, so that with mesh refinement the power output file gets one line
+    //! per coarse time step instead of one per level and substep
+    virtual void set_write_power_output (bool write_power_output)
+    {
+        m_write_power_output = write_power_output;
+    }
+
     void get_turb_spec (amrex::Real& rotor_rad, amrex::Real& hub_height,
                         amrex::Real& thrust_coeff_standing, amrex::Vector<amrex::Real>& wind_speed,
                         amrex::Vector<amrex::Real>& thrust_coeff, amrex::Vector<amrex::Real>& power)
@@ -208,6 +216,7 @@ protected:
 
     amrex::Vector<amrex::Real> m_xloc, m_yloc, m_zloc;
     amrex::Real m_turb_disk_angle;
+    bool m_write_power_output = true;
     amrex::Real m_hub_height, m_rotor_rad, m_thrust_coeff_standing, m_nominal_power;
     amrex::Vector<amrex::Real> m_wind_speed, m_thrust_coeff, m_power;
     amrex::Vector<amrex::Real> m_bld_rad_loc, m_bld_twist, m_bld_chord;

@@ -182,12 +182,13 @@ void fill_whole (WRFSurfaceFields& f, const Level& L, Field id, const FArrayBox&
 TEST(WRFSurfaceFields, CatalogNamesKindsAndBounds)
 {
     const auto& cat = WRFSurfaceFields::catalog();
-    constexpr int nf = 14;
+    constexpr int nf = 15;
     const char* names[nf] = {"LAI", "VEGFRA", "TMN", "ZNT", "ALBEDO", "ALBBCK", "EMISS", "SEAICE", "SNOW", "SNOWH",
-                             "TSLB", "SMOIS", "ZS", "DZS"};
-    const char* units[nf] = {"m2/m2", "%", "K", "m", "1", "1", "1", "1", "kg/m2", "m", "K", "m3/m3", "m", "m"};
+                             "building_heights", "TSLB", "SMOIS", "ZS", "DZS"};
+    const char* units[nf] = {"m2/m2", "%", "K", "m", "1", "1", "1", "1", "kg/m2", "m", "m AGL",
+                             "K", "m3/m3", "m", "m"};
     const Real  hi[nf]    = {Real(100.0), Real(100.0), Real(1000.0), Real(100.0), Real(1.0), Real(1.0), Real(1.0), Real(1.0),
-                             Real(1.0e6), Real(1.0e4), Real(1000.0), Real(1.0), Real(1.0e4), Real(1.0e4)};
+                             Real(1.0e6), Real(1.0e4), Real(1.0e4), Real(1000.0), Real(1.0), Real(1.0e4), Real(1.0e4)};
     ASSERT_EQ(static_cast<int>(cat.size()), nf);
     ASSERT_EQ(WRFSurfaceFields::num_fields, nf);
     for (int n = 0; n < nf; ++n) {
@@ -196,10 +197,10 @@ TEST(WRFSurfaceFields, CatalogNamesKindsAndBounds)
         EXPECT_EQ(static_cast<int>(cat[n].id), n);
         EXPECT_EQ(cat[n].lo, Real(0.0));
         EXPECT_EQ(cat[n].hi, hi[n]) << names[n];
-        const Kind kind = (n < 10) ? Kind::Surface : ((n < 12) ? Kind::SoilField : Kind::LayerColumn);
+        const Kind kind = (n < 11) ? Kind::Surface : ((n < 13) ? Kind::SoilField : Kind::LayerColumn);
         EXPECT_EQ(cat[n].kind, kind) << names[n];
         EXPECT_EQ(WRFSurfaceFields::find(names[n]), &cat[n]);
-        EXPECT_EQ(WRFSurfaceFields::has_soil_layers(names[n]), n >= 10) << names[n];
+        EXPECT_EQ(WRFSurfaceFields::has_soil_layers(names[n]), n >= 11) << names[n];
     }
     EXPECT_EQ(WRFSurfaceFields::find("TSK"), nullptr);
     EXPECT_EQ(WRFSurfaceFields::find("albedo"), nullptr);
@@ -225,6 +226,33 @@ TEST(WRFSurfaceFields, ColumnFieldKeepsEveryColumnAndClampsTheGhosts)
     EXPECT_EQ(f.get(2, Field::ALBEDO), nullptr);
     EXPECT_TRUE(f.holds_any(0));
     EXPECT_FALSE(f.holds_any(1));
+}
+
+TEST(WRFSurfaceFields, BuildingHeightsProlongatePiecewiseConstantToFilelessLevel)
+{
+    Level L;
+    WRFSurfaceFields f;
+    f.resize(2);
+    const auto height = [] (int i, int j, int) {
+        return Real(10.0) + Real(i) + Real(2*j);
+    };
+    const FArrayBox src = make_source(1, height);
+    fill_whole(f, L, Field::BuildingHeights, src);
+
+    const Box fine_box = columns(2, 9, 0, 7);
+    BoxArray fine_ba(fine_box);
+    fine_ba.maxSize(IntVect(4, 4, 1));
+    const DistributionMapping fine_dm(fine_ba);
+    f.remake(1, fine_ba, fine_dm, Periodicity::NonPeriodic(),
+             IntVect(2, 2, 1), /*take_coarser_fields=*/true);
+
+    const MultiFab* fine = f.get(1, Field::BuildingHeights);
+    ASSERT_NE(fine, nullptr);
+    for_each_cell(*fine, [&] (int i, int j, int, Real value) {
+        if (fine_box.contains(IntVect(i,j,0))) {
+            EXPECT_EQ(value, height(i/2, j/2, 0)) << "i=" << i << " j=" << j;
+        }
+    });
 }
 
 // The source's z index starts at 3 and is nodal in z, as the reader's fab of a soil

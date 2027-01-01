@@ -38,7 +38,8 @@ is_builtin_tag_field (const std::string& f)
            f == "qr"        || f == "qs"       || f == "qg"               || f == "qt" ||
            f == "vorticity" || f == "helicity" || f == "max_reflectivity" ||
            f == "velmag"    || f == "u"        || f == "v"                || f == "w"  ||
-           f == "omega"     || f == "terrain_blanking";
+           f == "omega"     || f == "terrain_blanking" ||
+           f == "lateral_convergence" || f == "cyclonic_vert_vorticity";
 }
 
 /**
@@ -68,6 +69,69 @@ moist_comp_for_field (const MoistureComponentIndices& mi, const std::string& f)
 
 } // namespace
 
+#ifdef ERF_USE_FIRE
+/**
+ * Tag the rectangle that follows the fire (erf.fire.refine_margin)
+ *
+ * @param[in]     levc    level to tag at
+ * @param[in,out] tags    tags of that level
+ * @param[in]     time    current time
+ * @param[in]     within  the rectangle is cut to this box, in cells of level levc
+ * @return false when there is nothing to follow: no tags are set
+ */
+bool
+ERF::tag_fire_box (int levc, TagBoxArray& tags, Real time, const Box& within)
+{
+    const char tagval = TagBox::SET;
+    bool tagged = false;
+    if (m_fire_coupler && levc == m_fire_coupler->params().anchor_level &&
+        !m_fire_coupler->params().refine_margin.empty())
+    {
+        Box current;
+        if (levc < finest_level) { current = amrex::coarsen(grids[levc+1].minimalBox(), ref_ratio[levc]); }
+        Box target = m_fire_coupler->refined_box(current, geom[levc], time, within);
+        if (target.ok()) {
+            tagged = true;
+            auto const& tag_ma = tags.arrays();
+            const Box tag_box = target;
+            ParallelFor(tags, [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept
+            {
+                if (tag_box.contains(i,j,k)) { tag_ma[bi](i,j,k) = tagval; }
+            });
+            Gpu::streamSynchronize();
+
+            // Another indicator may still tag cells: the level is then the union of the two, which
+            // must be one rectangle for the fire's coupling
+            const int big = std::numeric_limits<int>::max();
+            auto r = ParReduce(TypeList<ReduceOpSum,ReduceOpMin,ReduceOpMin,ReduceOpMin,ReduceOpMax,ReduceOpMax,ReduceOpMax>{},
+                               TypeList<Long,int,int,int,int,int,int>{}, tags, IntVect(0),
+                [=] AMREX_GPU_DEVICE (int bi, int i, int j, int k) noexcept -> GpuTuple<Long,int,int,int,int,int,int>
+                {
+                    if (tag_ma[bi](i,j,k) != TagBox::CLEAR) { return {1, i, j, k, i, j, k}; }
+                    return {0, big, big, big, -big, -big, -big};
+                });
+            Long num = amrex::get<0>(r);
+            GpuArray<int,3> lo{amrex::get<1>(r), amrex::get<2>(r), amrex::get<3>(r)};
+            GpuArray<int,3> hi{amrex::get<4>(r), amrex::get<5>(r), amrex::get<6>(r)};
+            ParallelDescriptor::ReduceLongSum(num);
+            ParallelDescriptor::ReduceIntMin(lo.data(), 3);
+            ParallelDescriptor::ReduceIntMax(hi.data(), 3);
+            const Box all(IntVect(lo[0], lo[1], lo[2]), IntVect(hi[0], hi[1], hi[2]));
+            if (num != all.numPts()) {
+                Vector<std::string> names;
+                ParmParse(pp_prefix).queryarr("refinement_indicators", names);
+                std::string list;
+                for (const auto& n : names) { list += (list.empty() ? "" : ", ") + n; }
+                Abort("[FIRE] erf.fire.refine_margin: a refinement indicator (erf.refinement_indicators = " + list
+                      + ") still tags cells outside the box that follows the fire, and together they do not form one"
+                        " rectangle. Give the indicator an end_time.");
+            }
+        }
+    }
+    return tagged;
+}
+#endif
+
 /**
  * Function to tag cells for refinement -- this overrides the pure virtual function in AmrCore
  *
@@ -80,6 +144,9 @@ void
 ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
 {
     const char tagval = TagBox::SET;
+#ifdef ERF_USE_FIRE
+    bool fire_box_checked = false; // once per call: each check is a row of erf.fire.refine_log_file
+#endif
 
 #ifdef ERF_USE_NETCDF
     if ((solverChoice.init_type == InitType::WRFInput) || (solverChoice.init_type == InitType::Metgrid)) {
@@ -94,23 +161,74 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
         // one defines a box there.
         const int num_subdomains = num_nest_init_files(levc+1);
 
+#ifdef ERF_USE_FIRE
+        // The level has read its own file and follows the fire inside that file's region
+        if (regrid_keep_file_maps && solverChoice.init_type == InitType::WRFInput && num_subdomains == 1 &&
+            levc < finest_level && have_read_nc_init_file[levc+1][0])
+        {
+            Box within = wrfinput_file_box(levc+1, 0);
+            within.coarsen(IntVect(ref_ratio[levc][0], ref_ratio[levc][1], 1));
+            within.setRange(2, geom[levc].Domain().smallEnd(2), geom[levc].Domain().length(2));
+            fire_box_checked = true;
+            if (tag_fire_box(levc, tags, time, within)) {
+                // The tags give the grids from here on, not the nest's own box (MakeNewGridsWithWRF)
+                if (levc + 1 < static_cast<int>(active_wrf_boxes_at_level.size())) {
+                    active_wrf_boxes_at_level[levc+1].clear();
+                }
+                return;
+            }
+        }
+#endif
+
         if (!nc_init_file[levc+1].empty())
         {
+            if (solverChoice.init_type == InitType::WRFInput) {
+                if (static_cast<int>(active_wrf_boxes_at_level.size()) <= levc + 1) {
+                    active_wrf_boxes_at_level.resize(max_level + 1);
+                }
+                active_wrf_boxes_at_level[levc+1].clear();
+            }
+
+            std::vector<IntVect> rr_vec(ref_ratio.begin(), ref_ratio.end());
+            const int rr_z_parent = erf_wrf_nest::cumulative_vertical_ref_ratio(rr_vec, levc);
+
             for (int isub = 0; isub < num_subdomains; isub++) {
                 if (!have_read_nc_init_file[levc+1][isub])
                 {
-                    // We assume there is only one subdomain at levc; otherwise we don't know
-                    //     which one is the parent of the fine region we are trying to create
-                    AMREX_ALWAYS_ASSERT(subdomains[levc].size() == 1);
+                    int parent_idx = 0;
+                    if (solverChoice.init_type == InitType::WRFInput) {
+                        AMREX_ALWAYS_ASSERT(wrf_nest_hierarchy.has_level(levc+1) &&
+                                            isub < static_cast<int>(wrf_nest_hierarchy.levels[levc+1].size()));
+                        parent_idx = wrf_nest_hierarchy.levels[levc+1][isub].parent_index;
+                        AMREX_ALWAYS_ASSERT(parent_idx >= 0 &&
+                                            parent_idx < static_cast<int>(nc_init_file[levc].size()));
+                    } else {
+                        // Metgrid assumes one parent subdomain at levc.
+                        AMREX_ALWAYS_ASSERT(subdomains[levc].size() == 1);
+                    }
 
                     // Both sides are measured from the start of level 0 (see
-                    //     set_nest_start_times), so a parent that itself started late is fine
+                    // set_nest_start_times), keeping parent existence and proper
+                    // nesting as separate conditions below.
                     if ( nest_started(levc+1, isub, t_new[levc]) ) {
+                        if (solverChoice.init_type == InitType::WRFInput && levc > 0) {
+                            const auto& pnode = wrf_nest_hierarchy.levels[levc][parent_idx];
+                            const Box& pdom = geom[levc].Domain();
+                            const Box parent_fp(
+                                IntVect(pnode.lo_x, pnode.lo_y, pdom.smallEnd(2)),
+                                IntVect(pnode.hi_x, pnode.hi_y, pdom.bigEnd(2)));
+                            if (!grids[levc].intersects(parent_fp)) {
+                                // Parent nest is not yet active on level levc; wait until
+                                // a subsequent regrid after the parent level has been built.
+                                continue;
+                            }
+                        }
                         have_tagged_nc_init_file[levc+1][isub] = 1;
                         if (solverChoice.init_type == InitType::WRFInput) {
                             amrex::Print() << " WRFInput file to read: " << nc_init_file[levc+1][isub] << std::endl;
-                            // WRF starts are relative to the full parent file.  Account
-                            // for every ancestor before locating this nest in ERF.
+                            // WRF starts are relative to the full resolved parent file.
+                            // wrfinput_file_box returns horizontal indices at levc+1 and
+                            // vertical indices in level-0 wrfinput eta space.
                             subdomain = wrfinput_file_box(levc+1, isub, &ratio);
                             amrex::Print() << " WRFInput subdomain " << isub << " at level " << levc+1 << " is " << subdomain << std::endl;
                         } else if (solverChoice.init_type == InitType::Metgrid) {
@@ -130,18 +248,20 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
 
                         if (solverChoice.init_type == InitType::WRFInput) {
                             //
-                            // A WRF nest is refined in the horizontal only: wrfinput_d02 carries
-                            // exactly the eta levels of wrfinput_d01.  The z extent just read is
-                            // therefore already in the PARENT's vertical index space, so only the
-                            // horizontal directions are coarsened here; any vertical refinement is
-                            // applied when the box is refined below.  Clip that extent to the
-                            // parent's domain in case the file carries more layers than this run
-                            // was given cells in z.
+                            // Every wrfinput file carries level 0's eta column. Map its
+                            // vertical extent from level-0 source space onto immediate parent
+                            // level `levc` via cumulative rr_z_parent (clipped to parent's
+                            // vertical domain), and coarsen only the horizontal directions
+                            // onto `levc`. The child step ratio ref_ratio[levc][2] is applied
+                            // below when building `new_fine`.
                             //
-                            subdomain.setSmall(2, amrex::max(subdomain.smallEnd(2),
-                                                             geom[levc].Domain().smallEnd(2)));
-                            subdomain.setBig  (2, amrex::min(subdomain.bigEnd(2),
-                                                             geom[levc].Domain().bigEnd(2)));
+                            const auto parent_z = erf_wrf_nest::wrf_source_z_to_parent_z(
+                                subdomain.smallEnd(2), subdomain.bigEnd(2),
+                                rr_z_parent,
+                                geom[levc].Domain().smallEnd(2),
+                                geom[levc].Domain().bigEnd(2));
+                            subdomain.setSmall(2, parent_z.first);
+                            subdomain.setBig  (2, parent_z.second);
                             subdomain.coarsen(IntVect(ref_ratio[levc][0],ref_ratio[levc][1],1));
                         } else {
                             subdomain.coarsen(ref_ratio[levc]);
@@ -160,10 +280,13 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
 
                         Box new_fine(subdomain);
                         if (solverChoice.init_type == InitType::WRFInput) {
-                            // The horizontal ratio comes from the file (and was just checked
-                            // against the inputs file); the vertical one is whatever the inputs
-                            // file asked for, since the file itself has nothing to say about it.
-                            new_fine.refine(IntVect(ratio,ratio,ref_ratio[levc][2]));
+                            // Horizontal ratio comes from the file; vertical step ratio maps
+                            // immediate parent z extent onto child level levc+1.
+                            const auto child_z = erf_wrf_nest::wrf_parent_z_to_child_z(
+                                subdomain.smallEnd(2), subdomain.bigEnd(2), ref_ratio[levc][2]);
+                            new_fine.refine(IntVect(ratio, ratio, 1));
+                            new_fine.setSmall(2, child_z.first);
+                            new_fine.setBig  (2, child_z.second);
                         } else if (solverChoice.init_type == InitType::Metgrid) {
                             new_fine.refine(ref_ratio[levc]);
                         }
@@ -187,16 +310,16 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
 
                         Box coarsened_bx(boxes_at_level[levc+1][isub]); coarsened_bx.coarsen(ref_ratio[levc]);
 
-                        // A nest above level 1 must fit inside its parent's ERF patch, which may
-                        //    cover only part of the parent's file, with the proper-nesting buffer
-                        //    (except at the domain boundary).  Otherwise a regrid that starts at
-                        //    the parent would clip it quietly, and one that starts lower would
-                        //    grow the parent beyond its own file, while the initial data were
-                        //    still read for the whole box.
+                        // A nest above level 1 must fit inside its resolved parent's active ERF
+                        //    patch, which may cover only part of the parent's file, with the
+                        //    proper-nesting buffer (except at the domain boundary). Otherwise a
+                        //    regrid that starts at the parent would clip it quietly, and one
+                        //    that starts lower would grow the parent beyond its own file, while
+                        //    the initial data were still read for the whole box.
                         //
                         //    The buffer is the one AmrMesh::MakeNewGrids keeps: nProper() blocks
-                        //    of bfLev(levc) cells of level levc, counted on the parent's grids and
-                        //    the nest's box coarsened to those blocks.  bfLev is
+                        //    of bfLev(levc) cells of level levc, counted on the resolved parent's
+                        //    grids and the nest's box coarsened to those blocks. bfLev is
                         //    blocking_factor(levc+1) / ref_ratio(levc) (at least one cell), lowered
                         //    in a periodic direction whose length it does not divide; there the
                         //    buffer wraps across the boundary, as AmrMesh::ProjPeriodic wraps it.
@@ -205,7 +328,20 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
                             const Box crse_domain = amrex::coarsen(geom[levc].Domain(), bf);
                             const Box grown_blocks = amrex::grow(amrex::coarsen(coarsened_bx, bf), nProper());
                             const Box needed_blocks = grown_blocks & crse_domain;
-                            BoxArray parent_blocks(grids[levc]);
+                            const auto& pnode = wrf_nest_hierarchy.levels[levc][parent_idx];
+                            const Box& pdom = geom[levc].Domain();
+                            Box parent_fp(
+                                IntVect(pnode.lo_x, pnode.lo_y, pdom.smallEnd(2)),
+                                IntVect(pnode.hi_x, pnode.hi_y, pdom.bigEnd(2)));
+                            if (parent_idx < static_cast<int>(boxes_at_level[levc].size())) {
+                                parent_fp &= boxes_at_level[levc][parent_idx];
+                            }
+                            BoxList parent_grid_bl;
+                            for (int bi = 0; bi < static_cast<int>(grids[levc].size()); ++bi) {
+                                const Box clipped = grids[levc][bi] & parent_fp;
+                                if (clipped.ok()) { parent_grid_bl.push_back(clipped); }
+                            }
+                            BoxArray parent_blocks(std::move(parent_grid_bl));
                             parent_blocks.coarsen(bf);
                             // The buffer inside the domain, then its periodic images
                             BoxList needed_list(needed_blocks);
@@ -224,7 +360,7 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
                             }
                             }
                             }
-                            bool fits = true;
+                            bool fits = !parent_blocks.empty();
                             for (const Box& b : needed_list) {
                                 if (b.ok() && !parent_blocks.contains(b)) { fits = false; }
                             }
@@ -236,15 +372,24 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
                                 amrex::Print() << "The same at level " << levc << ", with a buffer of "
                                                << nProper() << " blocks of " << bf << " cells   "
                                                << needed << std::endl;
+                                if (parent_idx < static_cast<int>(boxes_at_level[levc].size())) {
+                                    amrex::Print() << "Resolved parent '" << nc_init_file[levc][parent_idx]
+                                                   << "' active box  " << boxes_at_level[levc][parent_idx] << std::endl;
+                                }
                                 amrex::Print() << "Grids of level " << levc << " cover            "
                                                << grids[levc].minimalBox() << std::endl;
                                 amrex::Abort("The level-" + std::to_string(levc+1) + " region of " +
                                              nc_init_file[levc+1][isub] + " does not fit inside the level-" +
-                                             std::to_string(levc) + " grids with the proper-nesting buffer;"
+                                             std::to_string(levc) + " grids with the proper-nesting buffer"
+                                             " (resolved parent '" + nc_init_file[levc][parent_idx] + "');"
                                              " enlarge the level-" + std::to_string(levc) + " region, crop"
                                              " level " + std::to_string(levc+1) + " with a refinement indicator,"
                                              " or lower amr.blocking_factor at level " + std::to_string(levc+1));
                             }
+                        }
+
+                        if (solverChoice.init_type == InitType::WRFInput) {
+                            active_wrf_boxes_at_level[levc+1].push_back(boxes_at_level[levc+1][isub]);
                         }
 
                         for (MFIter mfi(tags); mfi.isValid(); ++mfi)
@@ -262,7 +407,9 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
                     } // time is right
                 } else {
                     have_tagged_nc_init_file[levc+1][isub] = 1;
-
+                    if (solverChoice.init_type == InitType::WRFInput) {
+                        active_wrf_boxes_at_level[levc+1].push_back(boxes_at_level[levc+1][isub]);
+                    }
                     // Re-tag this region
                     for (MFIter mfi(tags); mfi.isValid(); ++mfi)
                     {
@@ -440,6 +587,14 @@ ERF::ErrorEst (int levc, TagBoxArray& tags, Real time, int /*ngrow*/)
         Gpu::streamSynchronize();
     } // loop over criteria
 
+#ifdef ERF_USE_FIRE
+    // ********************************************************************************************
+    // One rectangle that follows the fire (erf.fire.refine_margin). Added to the indicators above:
+    //    a box of theirs that sets the grids at the start needs an end_time to let go of them
+    // ********************************************************************************************
+    if (!fire_box_checked) { tag_fire_box(levc, tags, time, geom[levc].Domain()); }
+#endif
+
     // ********************************************************************************************
     // Refinement based on 2d distance from the "eye" which is defined here as the (x,y) location of
     //    the integrated qv
@@ -562,6 +717,34 @@ ERF::compute_tag_field (int levc, const std::string& field, Real time, MultiFab&
             derived::erf_dervortz(bx, dfab, 0, 1, sfab, zfab, Geom(levc), time, nullptr, levc,
                                   &(*mapfac[levc][MapFacType::m_x])[mfi],
                                   &(*mapfac[levc][MapFacType::m_y])[mfi]);
+        }
+
+    // This allows dynamic refinement based on the lateral convergence -(du/dx + dv/dy)
+    //    or on the vertical vorticity times dw/dz (the stretching term of the vertical
+    //    vorticity equation). zeta*dw/dz is positive where zeta and dw/dz share a sign:
+    //    cyclonic stretching (spin-up) or anticyclonic compression (spin-down). In the
+    //    Northern Hemisphere, value_greater therefore tags cyclonic spin-up; anticyclonic
+    //    stretching also amplifies |zeta| but gives a negative value.
+    } else if (field_lc == "lateral_convergence" ||
+               field_lc == "cyclonic_vert_vorticity") {
+        MultiFab mf_cc_vel(grids[levc], dmap[levc], AMREX_SPACEDIM, IntVect(1,1,1));
+        average_face_to_cellcenter(mf_cc_vel,0,Array<const MultiFab*,3>{&U_new, &V_new, &W_new}, 1);
+
+        for (MFIter mfi(mf, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.tilebox();
+            auto& dfab = mf[mfi];
+            auto& sfab = mf_cc_vel[mfi];
+            auto& zfab = (*z_phys_cc[levc])[mfi];
+            const FArrayBox* mfx = &(*mapfac[levc][MapFacType::m_x])[mfi];
+            const FArrayBox* mfy = &(*mapfac[levc][MapFacType::m_y])[mfi];
+            if (field_lc == "lateral_convergence") {
+                derived::erf_derlatconv(bx, dfab, 0, 1, sfab, zfab, Geom(levc), time, nullptr, levc,
+                                        mfx, mfy);
+            } else {
+                derived::erf_dervortstretching(bx, dfab, 0, 1, sfab, zfab, Geom(levc), time, nullptr, levc,
+                                               mfx, mfy);
+            }
         }
 
     // This allows dynamic refinement based on the value of the scalar/theta

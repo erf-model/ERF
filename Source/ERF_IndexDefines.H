@@ -286,6 +286,10 @@ namespace EddyDiff {
         // k-eqn RANS: nu_t over its realizability cap C_r k / S (erf.rans_realizability);
         // above 1 the cap is active, 0 when the cap is off
         RANS_cap_ratio,
+        // k-eqn RANS: N^2 and the strain magnitude S of the long-tail stable mixing
+        // (erf.rans_long_tail_length); 0 when the mixing is off
+        RANS_N2,
+        RANS_shear,
         NumDiffs
     };
 }

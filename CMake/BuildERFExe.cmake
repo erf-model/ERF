@@ -146,6 +146,7 @@ function(build_erf_lib erf_lib_name)
                    ${SRC_DIR}/LandSurfaceModel/Noah-MP/ERF_NOAHMP_IO.cpp)
     target_compile_definitions(${erf_lib_name} PUBLIC ERF_USE_NOAHMP)
     target_link_libraries_system(${erf_lib_name} PUBLIC NoahMP::noahmp)
+    target_link_libraries(${erf_lib_name} PUBLIC Threads::Threads)
   endif()
 
   ########################### GPU defs for KOKKOS #################################
@@ -482,6 +483,7 @@ function(build_erf_lib erf_lib_name)
      PRIVATE
        ${SRC_DIR}/ERF_Derive.cpp
        ${SRC_DIR}/ERF.cpp
+       ${SRC_DIR}/DataStructs/ERF_DataStruct.cpp
        ${SRC_DIR}/ERF_Constructors.cpp
        ${SRC_DIR}/ERF_Diagnostics.cpp
        ${SRC_DIR}/ERF_MakeNewArrays.cpp
@@ -512,9 +514,11 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/BoundaryConditions/ERF_BoundaryConditionsInflowProfile.cpp
        ${SRC_DIR}/BoundaryConditions/ERF_InflowProfile.cpp
        ${SRC_DIR}/Coupling/ERF_WaveCoupling.cpp
+       ${SRC_DIR}/DataStructs/ERF_RadStruct.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForMom.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForMom_EB.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForState_N.cpp
+       ${SRC_DIR}/Diffusion/ERF_AdvDiffSrcForState_N.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForState_S.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForState_T.cpp
        ${SRC_DIR}/Diffusion/ERF_DiffusionSrcForState_EB.cpp
@@ -530,6 +534,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Diffusion/ERF_ComputeStrain_S.cpp
        ${SRC_DIR}/Diffusion/ERF_ComputeStrain_T.cpp
        ${SRC_DIR}/Diffusion/ERF_ComputeTurbulentViscosity.cpp
+       ${SRC_DIR}/DataStructs/ERF_TurbStruct.cpp
        ${SRC_DIR}/EB/ERF_EBAdvectionSrcForState.cpp
        ${SRC_DIR}/EB/ERF_EBAux.cpp
        ${SRC_DIR}/EB/ERF_EB.cpp
@@ -550,6 +555,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/Initialization/ERF_InitSponge.cpp
        ${SRC_DIR}/Initialization/ERF_Init1D.cpp
        ${SRC_DIR}/Initialization/ERF_InitTurbPert.cpp
+       ${SRC_DIR}/DataStructs/ERF_TurbPertStruct.cpp
        ${SRC_DIR}/Initialization/ERF_InitImmersedForcing.cpp
        ${SRC_DIR}/Initialization/ERF_InitForEnsemble.cpp
        ${SRC_DIR}/IO/ERF_Checkpoint.cpp
@@ -573,6 +579,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/IO/ERF_Plotfile2DSampledLevel.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DInterpolator.cpp
        ${SRC_DIR}/IO/ERF_Plotfile2DUtils.cpp
+       ${SRC_DIR}/IO/ERF_SampleData.cpp
        ${SRC_DIR}/IO/ERF_StationSampler.cpp
        ${SRC_DIR}/Diagnostics/ERF_NearSurfaceDiagnostics.cpp
        ${SRC_DIR}/Diagnostics/ERF_SeaLevelPressure.cpp
@@ -581,6 +588,7 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/IO/ERF_BuildDescription.cpp
        ${SRC_DIR}/IO/ERF_InputPreflight.cpp
        ${SRC_DIR}/IO/ERF_NoahMPGitHash.cpp
+       ${SRC_DIR}/IO/ERF_SourceCommit.cpp
        ${SRC_DIR}/IO/ERF_ConsoleIO.cpp
        ${SRC_DIR}/IO/ERF_ReadFromERFBdy.cpp
        ${SRC_DIR}/IO/ERF_WriteERFBdy.cpp
@@ -659,12 +667,14 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBTurbulentFlux.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSkinInit.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSoilInit.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSurfaceAlbedo.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBSurfaceMaps.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_SEBTypeMaps.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreHydrologyState.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestorePrecipRate.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSnowState.cpp
        ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreSoilIceState.cpp
+       ${SRC_DIR}/LandSurfaceModel/ForceRestore/ERF_ForceRestoreCanopyWaterState.cpp
        ${SRC_DIR}/Refinement/ERF_Tagging.cpp
        ${SRC_DIR}/Refinement/ERF_RefineBox.cpp
        ${SRC_DIR}/Refinement/ERF_RefineHurricane.cpp
@@ -700,7 +710,9 @@ function(build_erf_lib erf_lib_name)
        ${SRC_DIR}/TimeIntegration/ERF_SlowRhsPost.cpp
        ${SRC_DIR}/TimeIntegration/ERF_Substep_NS.cpp
        ${SRC_DIR}/TimeIntegration/ERF_CFFluxHistory.cpp
+       ${SRC_DIR}/TimeIntegration/ERF_CFFineMomentum.cpp
        ${SRC_DIR}/TimeIntegration/ERF_Substep_T.cpp
+       ${SRC_DIR}/TimeIntegration/ERF_SubstepVerlet.cpp
        ${SRC_DIR}/TimeIntegration/ERF_Substep_MT.cpp
        ${SRC_DIR}/Utils/ERF_AverageDown.cpp
        ${SRC_DIR}/Utils/ERF_ChopGrids.cpp
@@ -737,6 +749,22 @@ function(build_erf_lib erf_lib_name)
 
   include(AMReXBuildInfo)
   generate_buildinfo(${erf_lib_name} ${PROJECT_SOURCE_DIR})
+
+  # A source tree with no .git (a source tarball, as container builds use) leaves
+  # the ERF hash slot above empty, so job_info would name no ERF commit. The
+  # builder can give it here; it is compiled into ERF_SourceCommit.cpp alone, as
+  # the Noah-MP hash below is, and job_info writes it only when git describe
+  # found nothing. The value is used for this configure only and then dropped from
+  # the cache: a newer tarball unpacked into the same tree and reconfigured without
+  # it then names no commit, rather than the old one.
+  set(ERF_SOURCE_COMMIT "" CACHE STRING "ERF commit of a source tree without .git, for job_info")
+  set(erf_source_commit "${ERF_SOURCE_COMMIT}")
+  unset(ERF_SOURCE_COMMIT CACHE)
+  if(erf_source_commit)
+    message(STATUS "ERF source commit for job_info: ${erf_source_commit} (give -DERF_SOURCE_COMMIT again on every configure)")
+  endif()
+  set_source_files_properties(${SRC_DIR}/IO/ERF_SourceCommit.cpp PROPERTIES
+    COMPILE_DEFINITIONS "ERF_SOURCE_COMMIT=\"${erf_source_commit}\"")
 
   # AMReX's generate_buildinfo() hard-codes exactly two hash slots (the app and
   # AMReX), so the Noah-MP hash is captured here instead and compiled into

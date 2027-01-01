@@ -5,12 +5,15 @@
 #include <ERF_DataStruct.H>
 #include <ERF_Diffusion.H>
 #include <ERF_IndexDefines.H>
+#include <ERF_SurfaceLayer.H>
 
 #include "ERF_GTestTridiagReference.H"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace amrex;
@@ -668,7 +671,16 @@ TEST(ImplicitScalarCountergradient, RefluxVerticalFluxIncludesExplicitAndImplici
         const double imp_dg = -double(fac) * rho_alpha_th * (th_ref[k] - th_ref[k-1]) / (c_th.zc(k) - c_th.zc(k-1));
         const double cg_flx = rho_alpha_th * 0.5 * (gamma_theta_cell(k) + gamma_theta_cell(k-1));
         const double expected = (imp_dg + cg_flx) / mfsq;
-        EXPECT_NEAR(fz_th[k], expected, double(tol_for_scale(Real(1.0))))
+        // In float the implicit share differences two theta ~ 300 that each carry the rounding of
+        // the solve and of rhotheta / rho (~2 eps 300): fac rhoAlpha 4 eps 300 / (dz mx my), up
+        // to 9e-4 at fac = 1 on the 0.115 face of the stretched column (seen: 1.75 eps 300 at most);
+        // the implicit share is 5e-4 to 5e-2 on the faces next to the ends (8-77 times this) and
+        // the countergradient share ~0.17.
+        const double imp_round = (sizeof(Real) == 4)
+          ? double(fac) * rho_alpha_th * 4.0 * double(std::numeric_limits<Real>::epsilon()) * 300.0
+            / ((c_th.zc(k) - c_th.zc(k-1)) * mfsq)
+          : 0.0;
+        EXPECT_NEAR(fz_th[k], expected, std::max(double(tol_for_scale(Real(1.0))), imp_round))
           << "theta reflux fac " << fac << " form " << form_name(form) << " face " << k;
       }
       for (int k = 0; k < NZ; ++k) {

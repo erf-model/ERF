@@ -34,6 +34,10 @@ enum class SampledFieldID
     Qr,
     Qs,
     Qg,
+    TerrainIBMask,
+    IbsebNFaces,
+    IbsebTSkin,
+    IbsebH,
     UEast,
     VNorth,
     W,
@@ -79,6 +83,15 @@ bool sampled_field_is_wind (SampledFieldID field_id) noexcept
     default:
         return false;
     }
+}
+
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool sampled_field_is_immersed_diagnostic (SampledFieldID field_id) noexcept
+{
+    return field_id == SampledFieldID::TerrainIBMask ||
+           field_id == SampledFieldID::IbsebNFaces ||
+           field_id == SampledFieldID::IbsebTSkin ||
+           field_id == SampledFieldID::IbsebH;
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -147,6 +160,10 @@ amrex::Real sampled_field_value (SampledFieldID field_id,
         return (moisture_indices.qs >= 0) ? cons_arr(i, j, k, moisture_indices.qs) / rho : amrex::Real(0.0);
     case SampledFieldID::Qg:
         return (moisture_indices.qg >= 0) ? cons_arr(i, j, k, moisture_indices.qg) / rho : amrex::Real(0.0);
+    case SampledFieldID::TerrainIBMask:
+    case SampledFieldID::IbsebNFaces:
+    case SampledFieldID::IbsebTSkin:
+    case SampledFieldID::IbsebH:
     case SampledFieldID::UEast:
     case SampledFieldID::VNorth:
     case SampledFieldID::W:
@@ -174,6 +191,10 @@ sampled_field_name (SampledFieldID field_id) noexcept
     case SampledFieldID::Qr:        return "qr";
     case SampledFieldID::Qs:        return "qs";
     case SampledFieldID::Qg:        return "qg";
+    case SampledFieldID::TerrainIBMask: return "terrain_IB_mask";
+    case SampledFieldID::IbsebNFaces:   return "ibseb_nfaces";
+    case SampledFieldID::IbsebTSkin:    return "ibseb_tskin";
+    case SampledFieldID::IbsebH:        return "ibseb_H";
     case SampledFieldID::UEast:     return "u_east";
     case SampledFieldID::VNorth:    return "v_north";
     case SampledFieldID::W:         return "w";

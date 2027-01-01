@@ -35,6 +35,8 @@
 
         double slow_dt = new_stage_time - old_step_time;
 
+        cf_stage_time = old_stage_time;
+
         const GpuArray<Real, AMREX_SPACEDIM> dxInv = fine_geom.InvCellSizeArray();
 
         // *************************************************************************
@@ -138,6 +140,26 @@
                      forest_drag, &S_old[IntVars::cons],
                      true, ib_wall_hfx[level].get(), ib_wall_ktarget[level].get(), ib_wall_qfx[level].get());
 
+        if (solverChoice.custom_scalar_forcing) {
+            prob->add_custom_scalar_sources(level, old_stage_time, S_data[IntVars::cons], cc_src, fine_geom);
+        }
+
+        // *****************************************************************************
+        // The last step's microphysical heating (erf.lagged_mp_heating), added AFTER
+        // make_sources, which resets cc_src at every RK stage. It is the same at every
+        // stage, so the step adds dt * mp_heating to (rho theta), spread over the acoustic
+        // substeps; Advance takes that back out before the microphysics runs again.
+        // On a moist pseudo-incompressible level the preview is the condensation heating
+        // diagnosed from the stage's flow in saturated cells and the lagged heating elsewhere,
+        // so that the stage's projection makes the flow expand with it (add_pi_mp_preview).
+        // *****************************************************************************
+        if (pi_mp_preview(level)) {
+            add_pi_mp_preview(level, nrk, static_cast<Real>(dt_advance),
+                              S_data[IntVars::cons], zvel_new, cc_src);
+        } else if (solverChoice.lagged_mp_heating) {
+            MultiFab::Add(cc_src, *mp_heating[level], 0, RhoTheta_comp, 1, 0);
+        }
+
 #ifdef ERF_USE_DUST
         // *****************************************************************************
         // The dust model's emission, settling and deposition, added AFTER
@@ -176,7 +198,8 @@
         // on the level the fire grid refines; coarser levels get it by average-down.
         // The heat and vapor with the WRF-Fire profile, then the smoke tracer,
         // proportional to the fuel burnt (FireCoupler::add_sources).
-        if (m_fire_coupler && level == m_fire_coupler->level()) {
+        // With erf.fire.finest_level_coupling the levels above the fire grid's take them too.
+        if (m_fire_coupler && m_fire_coupler->injects_on(level)) {
             bool has_moisture = (solverChoice.moisture_type != MoistureType::None);
             m_fire_coupler->add_sources(cc_src,
                                         S_old[IntVars::cons],
@@ -184,7 +207,7 @@
                                         zpn_to_use,
                                         fine_geom,
                                         has_moisture,
-                                        istep[level]);
+                                        istep[level], level);
         }
 #endif
 
@@ -249,6 +272,21 @@
                         mapfac[level],
                         get_eb(level), gradp[level]);
 
+        // On the x- and y- coarse/fine faces of a level that advances them itself, the gradient
+        // from the first fine cell to the coarse cell outside (ERF_CFFineMomentum.cpp)
+        // A level without acoustic substeps applies the pressure of the stage state of its last
+        // stage over the whole step: the level above takes it as it is on its own last stage
+        const bool cf_last_stage = (StageFluxWeight(solverChoice, level, nrk) > Real(0));
+        const bool cf_substeps   = (solverChoice.timestepping_type[level] != TimesteppingType::RK3_NoSubstepping);
+        if (cf_last_stage && !cf_substeps && cf_fine_momentum_active(level+1)) {
+            cf_fine_momentum_record_applied(level, S_data[IntVars::cons]);
+        }
+        if (cf_fine_momentum_active(level)) {
+            cf_fine_momentum_gradp(level, old_stage_time, S_data[IntVars::cons],
+                                   base_to_use, gradp[level], cf_last_stage, cf_substeps,
+                                   old_step_time, slow_dt);
+        }
+
         // *****************************************************************************
         // Define the buoyancy forcing term in the z-direction
         // *****************************************************************************
@@ -273,7 +311,13 @@
                          d_sponge_ptrs_at_lev,
                          (solverChoice.custom_binary_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
-                         get_eb(level), true);
+                         get_eb(level), true, if_level_creation_time[level]);
+
+        if (solverChoice.custom_momentum_forcing) {
+            prob->add_custom_momentum_sources(level, old_stage_time, S_data[IntVars::cons],
+                                              xvel_new, yvel_new, zvel_new,
+                                              xmom_src, ymom_src, zmom_src, fine_geom);
+        }
 
 #ifdef ERF_USE_MOVING_BODIES
         // The structures' force on the air (erf.structures.model), fixed over the step
@@ -452,11 +496,31 @@
 
         // *****************************************************************************
         // Pseudo-incompressible: the non-advective tendency of (rho theta) in this stage, the
-        // whole (rho theta) RHS (now including any implicit diffusion) less its advective part
+        // whole (rho theta) RHS (now including any implicit diffusion) less its advective part.
+        // With moisture, the constraint holds rho theta_m = rho theta (1 + R_v/R_d q_v), whose
+        // tendency at fixed q_v is (1 + R_v/R_d q_v) times that of rho theta.  (The vapor sources
+        // of the dycore, which reach rho q_v later in the stage, are left to the drift term; the
+        // microphysical previews are written as (rho theta) tendencies that carry their vapor
+        // change, add_pi_mp_preview.)
         // *****************************************************************************
         if (l_pi_src) {
             MultiFab::Copy    (*pi_src[level], S_rhs[IntVars::cons], RhoTheta_comp, 0, 1, 0);
             MultiFab::Subtract(*pi_src[level], *pi_adv_rt[level], 0, 0, 1, 0);
+            const int qv_comp = solverChoice.moisture_indices.qv;
+            if (solverChoice.moisture_type != MoistureType::None && qv_comp >= 0) {
+                const MultiFab& cons_stage = S_data[IntVars::cons];
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+                for (MFIter mfi(*pi_src[level], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    const Box& bx = mfi.tilebox();
+                    const Array4<      Real>& q = pi_src[level]->array(mfi);
+                    const Array4<const Real>& c = cons_stage.const_array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                        q(i,j,k) *= (one + RvoRd * c(i,j,k,qv_comp) / c(i,j,k,Rho_comp));
+                    });
+                }
+            }
         }
 
         // *****************************************************************************

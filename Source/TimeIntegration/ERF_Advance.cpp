@@ -1,4 +1,6 @@
+#include <cmath>
 #include <ERF.H>
+#include <ERF_SurfaceLayer.H>
 #include "ERF_Constants.H"
 #include <ERF_Utils.H>
 #include "ERF_PBLModels.H"
@@ -10,6 +12,30 @@
 #endif
 
 using namespace amrex;
+
+namespace {
+
+// Add dt * (rho theta) source to S_new at fixed rho.  This lives outside ERF::Advance because
+// nvcc does not allow an extended __device__ lambda inside a private member function.
+void
+apply_rhotheta_forcing_after_step (MultiFab& S_new, const MultiFab& rhotheta_src,
+                                   const bool spatial, const bool prim_vars, const Real dt_r)
+{
+    for (MFIter mfi(S_new, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        const Box& bx = mfi.tilebox();
+        const Array4<Real>&       cons_arr = S_new.array(mfi);
+        const Array4<const Real>& src_arr  = rhotheta_src.const_array(mfi);
+        ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            Real src = (spatial) ? src_arr(i,j,k) : src_arr(0,0,k);
+            if (prim_vars) { src *= cons_arr(i,j,k,Rho_comp); }
+            cons_arr(i,j,k,RhoTheta_comp) += dt_r * src;
+        });
+    }
+}
+
+} // namespace
 
 /**
  * Function that advances the solution at one level for a single time step --
@@ -24,6 +50,12 @@ void
 ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/)
 {
     BL_PROFILE("ERF::Advance()");
+
+    // erf.advance_atmosphere = false: the state is held and only the fire coupling advances
+    if (!solverChoice.advance_atmosphere) {
+        AdvanceWithoutAtmosphere(lev, time, dt_lev);
+        return;
+    }
 
     // We must swap the pointers so the previous step's "new" is now this step's "old"
     std::swap(vars_old[lev], vars_new[lev]);
@@ -94,6 +126,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     bool apply_perturbations = true;
     if (solverChoice.use_perturbation(lev))
     {
+        turbPert_resolve_height_bounds(lev);
         if (solverChoice.perturbation_auto) {
             turbPert_update_automatic(lev, time);
         }
@@ -161,7 +194,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                        W_old, rW_old[lev].nGrowVect(),
                        S_old, rU_old[lev], rV_old[lev], rW_old[lev],
                        Geom(lev).Domain(),
-                       domain_bcs_type, c_vfrac);
+                       domain_bcs_type, c_vfrac, cf_fine_side(lev, S_old));
 
     // configure SurfaceLayer params if needed
     bool updated_prim = false;
@@ -202,7 +235,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
             double elapsed_time_since_start_low = time;
 #endif
             if (static_cast<int>(ori) == Orientation::zlo()) {
-                set_surface_layer_skin(lev);
+                // The force-restore update after the dycore takes the step dt_lev
+                set_surface_layer_skin(lev, static_cast<Real>(dt_lev));
                 set_surface_layer_snow_roughness(lev);
             }
             m_SurfaceLayer[ori]->update_fluxes(lev, time, elapsed_time_since_start_low,
@@ -215,6 +249,8 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     // Update the windfarm sources
     // **************************************************************************************
     if (solverChoice.windfarm_type != WindFarmType::None) {
+        // The actuator disk models write the power output only from level 0
+        windfarm->set_write_power_output(lev == 0);
         advance_windfarm(Geom(lev), dt_lev, S_old,
                          U_old, V_old, W_old, vars_windfarm[lev],
                          Nturb[lev], SMark[lev],
@@ -433,6 +469,28 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     }
 
     // **************************************************************************************
+    // With erf.lagged_mp_heating the dycore has added dt * mp_heating, the heating at fixed
+    //    rho after the last step, to (rho theta): take it back out, so that the heating over
+    //    this step is what the updates below give, and keep the state they start from.
+    // **************************************************************************************
+    MultiFab theta_m_before;
+    if (mp_preview_at(lev)) {
+        remove_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);
+    }
+
+    // **************************************************************************************
+    // Apply the custom (rho theta) forcing in one update at fixed rho, after the dycore,
+    //    the way microphysics updates theta (erf.custom_rhotheta_forcing_after_step).
+    //    The source was set at the old time inside advance_dycore.
+    // **************************************************************************************
+    if (solverChoice.custom_rhotheta_forcing && solverChoice.custom_rhotheta_forcing_after_step)
+    {
+        apply_rhotheta_forcing_after_step(S_new, *rhotheta_src[lev],
+                                          solverChoice.spatial_rhotheta_forcing,
+                                          solverChoice.custom_forcing_prim_vars, dt_lev);
+    }
+
+    // **************************************************************************************
     // Update the microphysics (moisture)
     // **************************************************************************************
     if (!solverChoice.moisture_tight_coupling)
@@ -460,6 +518,11 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
             amrex::Print() << "Testing new state for NaNs after advance_microphysics" << std::endl;
             check_state_for_nans(S_new);
         }
+    }
+
+    // The heating at fixed rho of this step, which the dycore will spread over the next one
+    if (mp_preview_at(lev)) {
+        set_lagged_mp_heating(lev, S_new, dt_lev, theta_m_before);
     }
 
     // **************************************************************************************
@@ -583,21 +646,7 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
     }
 
 #ifdef ERF_USE_FIRE
-    // Advance the fire on the level its grid refines (erf.fire.anchor_level).
-    // The coupler hands the engine the wind (before the dycore with passive and
-    // lagged coupling, after it with synchronous), the air temperature and
-    // humidity at k = 0 from the state before the dycore and, when the engine
-    // asks for it, the surface precipitation accumulated through this step's
-    // microphysics; it then holds the engine's fluxes for the next step.
-    if (m_fire_coupler && lev == m_fire_coupler->level()) {
-        const SurfacePrecipAccumulationSources precip_sources =
-            micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(lev)
-                  : SurfacePrecipAccumulationSources{};
-        m_fire_coupler->advance(time, dt_lev, S_old,
-                                vars_old[lev][Vars::xvel], vars_old[lev][Vars::yvel],
-                                vars_new[lev][Vars::xvel], vars_new[lev][Vars::yvel],
-                                *z_phys_cc[lev], ba2d[lev], Geom(lev), precip_sources);
-    }
+    AdvanceFireCoupler(lev, time, dt_lev);
 #endif
 
 #ifdef ERF_USE_FLOOD
@@ -690,4 +739,93 @@ ERF::Advance (int lev, double time, double dt_lev, int iteration, int /*ncycle*/
                                   U_new, V_new, W_new, S_new);
     }
 
+}
+
+#ifdef ERF_USE_FIRE
+// Advance the fire on the level its grid refines (erf.fire.anchor_level).
+// The coupler hands the engine the wind (before the dycore with passive and
+// lagged coupling, after it with synchronous), the air temperature and
+// humidity at k = 0 from the state before the dycore and, when the engine
+// asks for it, the surface precipitation accumulated through this step's
+// microphysics; it then holds the engine's fluxes for the next step.
+//
+// With erf.fire.finest_level_coupling the levels above the fire grid's give the wind where they
+// cover the fire and take its fluxes. The fire advances with its grid's level (al), before those
+// levels step, so vars_new holds their state at the start of the step; or, with
+// erf.fire.advance_with_finer_level, with every step of the level above (lev = al + 1), after its
+// dycore, on that level's state before it and on level al's state at the start of al's step.
+// While that level does not exist the fire steps with its own (FireCoupler::step_level).
+//
+// A finer level can regrid between the fire's step and its own (level 2 inside level 1's step):
+// every level that has a finer one puts the fluxes on the present boxes before that one steps.
+void
+ERF::AdvanceFireCoupler (int lev, double time, double dt_lev)
+{
+    if (m_fire_coupler) {
+        const int al = m_fire_coupler->level();
+        const int sl = m_fire_coupler->step_level(finest_level);
+        const bool use_finer = m_fire_coupler->params().finest_level_coupling;
+        if (lev == al || lev == sl || (use_finer && lev > al && lev < finest_level)) {
+            std::vector<FireFinerLevel> finer_levels;
+            if (use_finer) {
+                int ratio = 1;
+                for (int l = al+1; l <= finest_level; ++l) {
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(refRatio(l-1)[0] == refRatio(l-1)[1],
+                        "[FIRE] erf.fire.finest_level_coupling needs the same refinement ratio in x and y");
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(grids[l].minimalBox().smallEnd(2) == geom[l].Domain().smallEnd(2),
+                        "[FIRE] erf.fire.finest_level_coupling needs every finer level to start at the ground:"
+                        " the fire reads the wind and puts its heat there");
+                    ratio *= refRatio(l-1)[0];
+                    auto& vars = (l == lev) ? vars_old[l] : vars_new[l];
+                    finer_levels.push_back(FireFinerLevel{l, ratio, &vars[Vars::xvel], &vars[Vars::yvel],
+                                                          z_phys_cc[l].get(), z_phys_nd[l].get(), grids[l], geom[l],
+                                                          l == lev});  // filled at the start of its own step
+                }
+            }
+            if (lev == sl) {
+                // Which of level sl's steps inside level al's step this is, from 1 (iteration counts
+                // the level's steps from the start of the run)
+                const int substep = (sl > al) ? static_cast<int>(std::lround((time - t_old[al]) / dt_lev)) + 1 : 1;
+                const SurfacePrecipAccumulationSources precip_sources =
+                    micro ? micro->Get_Surface_Precip_Accumulation_Ptrs(al)
+                          : SurfacePrecipAccumulationSources{};
+                m_fire_coupler->advance(time, dt_lev, vars_old[al][Vars::cons],
+                                        vars_old[al][Vars::xvel], vars_old[al][Vars::yvel],
+                                        vars_new[al][Vars::xvel], vars_new[al][Vars::yvel],
+                                        *z_phys_cc[al], ba2d[al], Geom(al), precip_sources,
+                                        use_finer ? &finer_levels : nullptr,
+                                        substep, (sl > al) ? nsubsteps[sl] : 1);
+            } else {
+                m_fire_coupler->refresh_finer_fluxes(finer_levels);
+            }
+        }
+    }
+}
+#endif
+
+/**
+ * The step of a level with erf.advance_atmosphere = false. The state at the end of the step is
+ * the state at its start: vars_new is copied to vars_old, with its ghost cells, so both hold
+ * what a step leaves in them. The radiation, the surface schemes, the dycore and the
+ * microphysics do not run. The fire coupling advances on the held state.
+ *
+ * @param[in] lev level of refinement (CheckAdvanceAtmosphere allows level 0 only)
+ * @param[in] time start time of the step
+ * @param[in] dt_lev time step of this level
+ */
+void
+ERF::AdvanceWithoutAtmosphere (int lev, double time, double dt_lev)
+{
+    BL_PROFILE("ERF::AdvanceWithoutAtmosphere()");
+
+    for (int var = 0; var < Vars::NumTypes; ++var) {
+        const MultiFab& mf_new = vars_new[lev][var];
+        MultiFab::Copy(vars_old[lev][var], mf_new, 0, 0, mf_new.nComp(), mf_new.nGrowVect());
+    }
+
+#ifdef ERF_USE_FIRE
+    AdvanceFireCoupler(lev, time, dt_lev);
+#else
+    amrex::ignore_unused(time, dt_lev);
+#endif
 }

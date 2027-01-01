@@ -205,7 +205,8 @@ void init_dens_hse (Column& c)
     Problem prob(geom.ProbLo(), geom.ProbHi());
     std::unique_ptr<amrex::MultiFab> z_nd; // unused on this path
     const amrex::Vector<amrex::Real> stretched_dz{}; // empty: no grid stretching on this path
-    prob.erf_init_dens_hse_dry(c.rho, z_nd, c.z_cc, geom, stretched_dz, false, false);
+    // With gravity, so that the column is stratified and the decompositions have something to agree on
+    prob.erf_init_dens_hse_dry(c.rho, z_nd, c.z_cc, geom, stretched_dz, false, false, CONST_GRAV);
 }
 
 // Largest |other - ref| over the valid and lateral ghost cells of other; ref is one box whose

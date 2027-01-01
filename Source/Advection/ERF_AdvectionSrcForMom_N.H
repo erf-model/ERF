@@ -387,12 +387,15 @@ AdvectionSrcForMomWrapper_N (const amrex::Box& bxx, const amrex::Box& bxy, const
                                                     dxInv, dyInv, dzInv);
     });
 
+    const int n_dz = static_cast<int>(stretched_dz_d.size());
     amrex::ParallelFor(bxz,
     [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
     {
-        // dz_ptr holds cell widths, so the top face (k == hi_z_face) has only the cell below it
-        auto dzInv = (k == 0)         ? one / dz_ptr[k]   :
-                     (k == hi_z_face) ? one / dz_ptr[k-1] : two/(dz_ptr[k] + dz_ptr[k-1]);
+        // dz_ptr holds cell widths (0 .. n_dz-1); when z is periodic (lo_z_face < 0),
+        // faces k == 0 and k == n_dz wrap across cells 0 and n_dz-1
+        auto dzInv = (k <= 0)    ? ((lo_z_face < 0) ? two / (dz_ptr[0] + dz_ptr[n_dz-1]) : one / dz_ptr[0]) :
+                     (k >= n_dz) ? ((lo_z_face < 0) ? two / (dz_ptr[0] + dz_ptr[n_dz-1]) : one / dz_ptr[n_dz-1]) :
+                                   two / (dz_ptr[k] + dz_ptr[k-1]);
         rho_w_rhs(i, j, k) = -AdvectionSrcForZMom_N(i, j, k, rho_u, rho_v, rho_w, w,
                                                     interp_w_h, interp_w_v, interp_w_wall,
                                                     mf_mx, mf_my, mf_uy_inv, mf_vx_inv,

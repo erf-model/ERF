@@ -8,7 +8,6 @@
                               const int nrk)
     {
         BL_PROFILE("no_substep_fun");
-        amrex::ignore_unused(nrk);
         int n_data = IntVars::NumTypes;
 
         amrex::Real slow_dt = static_cast<Real>(slow_dt_d);
@@ -291,6 +290,14 @@
             }
         }
 
+        // A coarse level records, in the stage its step ends with, the cells just outside the x-
+        // and y- coarse/fine faces of the level above at the start and the end of the step: that
+        // level advances those faces itself, with the pressure in them (ERF_CFFineMomentum.cpp)
+        if (StageFluxWeight(solverChoice, level, nrk) > Real(0) && cf_fine_momentum_active(level+1)) {
+            cf_fine_momentum_record(level, 0, 1, time_for_fp - slow_dt_d, time_for_fp,
+                                    S_old[IntVars::cons], S_sum[IntVars::cons], false);
+        }
+
         // Even if we update all the conserved variables we don't need
         // to fillpatch the slow ones every acoustic substep
         apply_bcs(S_sum, time_for_fp, S_sum[IntVars::cons].nGrow(), S_sum[IntVars::xmom].nGrow(),
@@ -301,7 +308,7 @@
             if (have_tb) {
                 project_velocity_tb(level, slow_dt, S_sum);
             } else {
-                project_momenta(level, time_for_fp, slow_dt, S_sum, true);
+                project_momenta(level, time_for_fp, slow_dt, S_sum, true, &S_old[IntVars::cons]);
             }
         }
     };

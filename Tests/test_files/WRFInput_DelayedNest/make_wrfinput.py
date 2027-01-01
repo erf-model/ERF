@@ -29,12 +29,12 @@ GRAV = 9.81
 BUMP_X, BUMP_Y, BUMP_R, BUMP_DT = 9000.0, 7000.0, 2000.0, 0.5
 SOIL_DZ = (0.1, 0.3, 0.6, 1.0)  # the four Noah soil layers of real.exe [m]
 
-# The land state of each SLM file: TSLB [K] and SMOIS [m3/m3] from the top soil layer down,
-# and VEGFRA [%]. check_delayed_nest.py reads the same table.
+# The land state of each SLM file: DZS [m], TSLB [K] and SMOIS [m3/m3] from the top soil
+# layer down, and VEGFRA [%]. check_delayed_nest.py reads the same table.
 SLM_LAND = {
-    "d01": {"TSLB": (290.0, 289.0, 288.0, 287.0), "SMOIS": (0.25, 0.26, 0.27, 0.28), "VEGFRA": 38.0},
-    "d02": {"TSLB": (292.0, 291.0, 290.0, 289.0), "SMOIS": (0.20, 0.21, 0.22, 0.23), "VEGFRA": 55.0},
-    "d03": {"TSLB": (294.0, 293.0, 292.0, 291.0), "SMOIS": (0.15, 0.16, 0.17, 0.18), "VEGFRA": 70.0},
+    "d01": {"DZS": SOIL_DZ, "TSLB": (290.0, 289.0, 288.0, 287.0), "SMOIS": (0.25, 0.26, 0.27, 0.28), "VEGFRA": 38.0},
+    "d02": {"DZS": (0.12, 0.32, 0.62, 1.02), "TSLB": (292.0, 291.0, 290.0, 289.0), "SMOIS": (0.20, 0.21, 0.22, 0.23), "VEGFRA": 55.0},
+    "d03": {"DZS": SOIL_DZ, "TSLB": (294.0, 293.0, 292.0, 291.0), "SMOIS": (0.15, 0.16, 0.17, 0.18), "VEGFRA": 70.0},
 }
 
 
@@ -108,7 +108,7 @@ def write_input(path, date, nx, ny, dx, ratio, parent_start, origin, slm=None):
         put("IVGTYP", xy, 10, "i4")
         put("ISLTYP", xy, 6, "i4")
         soil = ("Time", "soil_layers_stag")
-        dz = np.array(SOIL_DZ)
+        dz = np.array(slm["DZS"])
         put("DZS", soil, dz[None, :])
         put("ZS", soil, (np.cumsum(dz) - dz / 2)[None, :])
         soil_xy = ("Time", "soil_layers_stag", "south_north", "west_east")

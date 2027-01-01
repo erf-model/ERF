@@ -7,8 +7,68 @@
 #include <AMReX_buildInfo.H>
 #include <ERF_Provenance.H>
 #include <ERF_NoahMPGitHash.H>
+#include <ERF_SourceCommit.H>
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
 #include <iomanip>
+
+namespace {
+// The batch scheduler that started this run, from the job id it puts in the environment, as (scheduler name, job id); empty when none did.
+// The job id is unique within a scheduler at one site; with the site (ERF_SITE) it names the job across sites.
+// Flux comes first: it often runs inside another scheduler's allocation, whose job id would name the allocation, not the run.
+std::pair<std::string, std::string>
+scheduler_job ()
+{
+    static const char* vars[][2] = {
+        {"flux", "FLUX_JOB_ID"}, {"slurm", "SLURM_JOB_ID"}, {"pbs", "PBS_JOBID"}, {"lsf", "LSB_JOBID"},
+        {"cobalt", "COBALT_JOBID"}, {"aws-batch", "AWS_BATCH_JOB_ID"}};
+    for (const auto& v : vars) {
+        const char* id = std::getenv(v[1]);
+        if (id != nullptr && id[0] != '\0') { return {v[0], id}; }
+    }
+    return {"", ""};
+}
+
+// The Workflow Information section from the file named by erf.job_info_extra, read once, at the run's first job_info, so
+// every job_info of the run carries the same section even if the workflow changes or removes the file during the run.
+const std::string&
+workflow_information (const std::string& extra_file)
+{
+    static const std::string section = [&extra_file] {
+        std::ostringstream os;
+        // Copied line by line, never by rdbuf(): inserting an empty stream sets failbit on the output and drops every later write.
+        // A line equal to a provenance marker would make a second provenance block, which a restart reads as malformed lineage.
+        std::error_code ec;
+        std::ifstream extra;
+        if (std::filesystem::is_regular_file(extra_file, ec)) { extra.open(extra_file); }
+        if (extra.is_open()) {
+            std::string line;
+            while (std::getline(extra, line)) {
+                std::string bare = (!line.empty() && line.back() == '\r') ? line.substr(0, line.size() - 1) : line;
+                if (bare == erf_provenance::provenance_begin || bare == erf_provenance::provenance_end) {
+                    os << "(a provenance marker line in erf.job_info_extra was left out)\n";
+                } else {
+                    os << line << "\n";
+                }
+            }
+            // getline also stops on a read error; say so, or a cut-off section looks complete
+            if (extra.bad()) {
+                os << "(erf.job_info_extra = " << extra_file << " could not be read to the end)\n";
+            }
+        } else {
+            os << "(erf.job_info_extra = " << extra_file << " could not be read)\n";
+        }
+        return os.str();
+    }();
+    return section;
+}
+}
 
 using namespace amrex;
 
@@ -54,6 +114,17 @@ ERF::writeJobInfo (const std::string& dir,
     jobInfoFile << "\n";
 
     jobInfoFile << "inputs file: " << inputs_name << "\n\n";
+
+    // Where the run ran: the site the builder or workflow names (ERF_SITE), and the batch scheduler's job, when there is one.
+    const char* site = std::getenv("ERF_SITE");
+    if (site != nullptr && site[0] != '\0') {
+        jobInfoFile << "site:                    " << site << "\n";
+    }
+    const auto sched = scheduler_job();
+    if (!sched.first.empty()) {
+        jobInfoFile << "scheduler:               " << sched.first << "\n";
+        jobInfoFile << "scheduler job id:        " << sched.second << "\n";
+    }
 
     jobInfoFile << "number of MPI processes: "
                 << ParallelDescriptor::NProcs() << "\n";
@@ -121,11 +192,11 @@ ERF::writeJobInfo (const std::string& dir,
 
     jobInfoFile << "\n";
 
-    const char* githash1 = buildInfoGetGitHash(1);
     const char* githash2 = buildInfoGetGitHash(2);
     const char* githash3 = NoahMPGitHash();
-    if (strlen(githash1) > 0) {
-      jobInfoFile << "ERF       git hash: " << githash1 << "\n";
+    // a source tree with no .git records the commit the builder gave (-DERF_SOURCE_COMMIT), under the same key so readers need no change
+    if (strlen(ERFCommit()) > 0) {
+      jobInfoFile << "ERF       git hash: " << ERFCommit() << "\n";
     }
     if (strlen(githash2) > 0) {
       jobInfoFile << "AMReX       git hash: " << githash2 << "\n";
@@ -169,6 +240,19 @@ ERF::writeJobInfo (const std::string& dir,
     jobInfoFile << "   +z: " << domain_bc_type[5] << "\n";
 
     jobInfoFile << "\n\n";
+
+    // What a workflow knows and ERF does not (an image digest, forcing files' hashes, an ensemble member's name): the file named by
+    // erf.job_info_extra is copied in as its own section, line for line, in every job_info the run writes (read once, at the first).
+    // ERF does not read it otherwise.
+    std::string extra_file;
+    ParmParse pp_extra("erf");
+    if (pp_extra.query("job_info_extra", extra_file) && !extra_file.empty()) {
+        jobInfoFile << PrettyLine;
+        jobInfoFile << " Workflow Information\n";
+        jobInfoFile << PrettyLine;
+        jobInfoFile << workflow_information(extra_file);
+        jobInfoFile << "\n\n";
+    }
 
     // runtime parameters
     jobInfoFile << PrettyLine;
@@ -217,11 +301,10 @@ ERF::writeBuildInfo (std::ostream& os)
     }
 
     os << "\n";
-    const char* githash1 = buildInfoGetGitHash(1);
     const char* githash2 = buildInfoGetGitHash(2);
     const char* githash3 = NoahMPGitHash();
-    if (strlen(githash1) > 0) {
-      os << "ERF       git hash: " << githash1 << "\n";
+    if (strlen(ERFCommit()) > 0) {
+      os << "ERF       git hash: " << ERFCommit() << "\n";
     }
     if (strlen(githash2) > 0) {
       os << "AMReX       git hash: " << githash2 << "\n";

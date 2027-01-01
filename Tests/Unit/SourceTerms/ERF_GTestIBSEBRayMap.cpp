@@ -14,6 +14,7 @@
 #include "ERF_IBFaceSet.H"
 #include "ERF_IBSEBParams.H"
 #include "ERF_IBSEBSolar.H"
+#include "ERF_NumericalConstants.H"
 
 // The ray cast of the building faces reads a per-rank patch of the column
 // map instead of a map of the whole domain replicated on every rank
@@ -104,15 +105,24 @@ TEST(IBSEBRayMap, HaloIsTheReachOfTheShallowestRay)
     EXPECT_GT(ibseb::ray_halo_cells(10.0, 5.0, 0.0), 1000000);
     // 16 x 8 rays: the wall ray nearest the normal, theta_min = asin(sqrt(1/16)),
     // at the azimuth nearest the horizontal, phi_min = pi/16: 2.8 deg.
+    // hemisphere_min_sz() and hemisphere_direction() work in amrex::Real, so the
+    // sines below 1 agree to a few units in the last place of that precision
+    // (the double-precision tolerances are the ones used before). real_eps is the
+    // epsilon of amrex::Real from ERF_NumericalConstants.H.
+    const double tol = std::max(1.0e-12, 16.0 * real_eps);
     const double expect = std::sqrt(1.0 / 16.0) * std::sin(PI / 16.0);
-    EXPECT_NEAR(ibseb::hemisphere_min_sz(16, 8), expect, 1.0e-12);
+    EXPECT_NEAR(ibseb::hemisphere_min_sz(16, 8), expect, tol);
     // 4 azimuths: the wall ray is 45 deg round, sqrt(1/16) sin(pi/4), still below the
     // roof ray's cos(theta_max) = sqrt(1/16) = 0.25.
-    EXPECT_NEAR(ibseb::hemisphere_min_sz(4, 8), 0.25 * std::sin(PI / 4.0), 1.0e-12);
+    EXPECT_NEAR(ibseb::hemisphere_min_sz(4, 8), 0.25 * std::sin(PI / 4.0), tol);
     // 2 x 1 rays: the wall rays go straight up and down the tangent plane, the roof
     // ray 45 deg from the normal: both sqrt(1/2).
-    EXPECT_NEAR(ibseb::hemisphere_min_sz(2, 1), std::sqrt(0.5), 1.0e-12);
-    // Brute force over the samples of hemisphere_direction() for a few sizes.
+    EXPECT_NEAR(ibseb::hemisphere_min_sz(2, 1), std::sqrt(0.5), tol);
+    // Brute force over the samples of hemisphere_direction() for a few sizes. An odd
+    // n_az gives level rays (phi = pi), whose sz is a rounding error of sin(pi) in
+    // amrex::Real (about 6e-8 in single precision): they are skipped below a filter
+    // far below the lowest sloping ray of these sizes (0.049).
+    const double level = std::max(1.0e-9, 16.0 * real_eps);
     for (int n_az : {2, 3, 4, 8, 16}) {
         for (int n_el : {1, 2, 8}) {
             double lowest = 1.0;
@@ -121,11 +131,11 @@ TEST(IBSEBRayMap, HaloIsTheReachOfTheShallowestRay)
                     for (int ie = 0; ie < n_el; ++ie) {
                         amrex::Real sx, sy, sz;
                         ibseb::hemisphere_direction(dir, 1, ia, ie, n_az, n_el, sx, sy, sz);
-                        if (std::abs(sz) > 1.0e-9) { lowest = std::min(lowest, double(std::abs(sz))); }
+                        if (std::abs(sz) > level) { lowest = std::min(lowest, double(std::abs(sz))); }
                     }
                 }
             }
-            EXPECT_NEAR(ibseb::hemisphere_min_sz(n_az, n_el), lowest, 1.0e-12) << n_az << " x " << n_el;
+            EXPECT_NEAR(ibseb::hemisphere_min_sz(n_az, n_el), lowest, tol) << n_az << " x " << n_el;
         }
     }
 }

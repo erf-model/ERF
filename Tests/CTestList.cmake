@@ -606,11 +606,13 @@ function(add_test_two_stream_noahmp_levels TEST_NAME)
 endfunction(add_test_two_stream_noahmp_levels)
 
 # The two-stream balance's skin and soil moisture both coupled to the surface layer, on the
-# deck of TwoStream_SEBSurfaceLayerFluxes in eight legs: the linear soil-water factor at the
+# deck of TwoStream_SEBSurfaceLayerFluxes in twelve legs: the linear soil-water factor at the
 # wilting point, at field capacity and in between; that soil as a Noah-MP soil type, bare
 # (the soil resistance and pore humidity), with grassland at fraction 0 (which must match
 # bare) and bare at the wilting point (which must not evaporate); under
-# grassland (canopy and soil resistances); and a one-step leg without erf.most.z0, whose
+# grassland (canopy and soil resistances), with Jarvis and Ball-Berry stomata, each with and
+# without soil under the canopy; moist ground cooler than hot dry air in a light wind, whose
+# latent heat must not alternate; and a one-step leg without erf.most.z0, whose
 # job_info must record the tables' roughness
 # (Tests/RunTwoStreamSEBMoisture.cmake, Tests/check_two_stream_seb_moisture.py).
 function(add_test_two_stream_seb_moisture TEST_NAME)
@@ -638,7 +640,7 @@ function(add_test_two_stream_seb_moisture TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/mid/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_bb_under/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_f0/simulation.log;${CURRENT_TEST_BINARY_DIR}/bare_dry/simulation.log;${CURRENT_TEST_BINARY_DIR}/light_wind/simulation.log;${CURRENT_TEST_BINARY_DIR}/tables/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_moisture)
 
 # The force-restore hydrology on the deck of TwoStream_SEBSurfaceLayerFluxes in five legs: the
@@ -678,6 +680,242 @@ function(add_test_two_stream_seb_hydrology TEST_NAME)
         LABELS "regression;radiation"
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/deep/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/two_level_subcycled/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_hydrology)
+
+# The surface heat capacity from the soil water (erf.radiation.seb_heat_capacity_from_soil_water,
+# seb_soil_surface_heat_capacity in ERF_SimplifiedSEB.H) on the TwoStream_SEBSoilHeatCapacity deck:
+# each column's capacity is 1 / C_G of Noilhan and Planton (1989) Eq. 9 with Noah-MP's soil
+# properties at its deep water, and the balance uses that of the deep water at the start of the
+# step; without the input, the one capacity of before; across a restart; on two levels; and with
+# the soil categories of a wrfinput file (only with NetCDF and Python's netCDF4)
+# (Tests/RunTwoStreamSEBSoilHeatCapacity.cmake,
+# Tests/test_files/TwoStream_SEBSoilHeatCapacity/check_two_stream_seb_soil_heat_capacity.py).
+function(add_test_two_stream_seb_soil_heat_capacity TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSoilHeatCapacity")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_map_dir "")
+    if(ERF_ENABLE_NETCDF)
+        execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                        RESULT_VARIABLE _netcdf4_status OUTPUT_QUIET ERROR_QUIET)
+        if(_netcdf4_status EQUAL 0)
+            set(_map_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBTypeMaps")
+        endif()
+    endif()
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSoilHeatCapacity.i"
+        "-DMAP_DIR=${_map_dir}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity/check_two_stream_seb_soil_heat_capacity.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilHeatCapacity.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/water/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/map/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_soil_heat_capacity)
+
+# The ground's albedo from the soil water (erf.radiation.seb_albedo_saturated) and, for the
+# direct beam, from the sun's height (erf.radiation.seb_albedo_sun_angle; ERF_SEBSurfaceAlbedo.H)
+# on the TwoStream_SEBAlbedo deck: both albedos of every column against the published formulas,
+# the shortwave down read back from the net, a calendar sun, two levels, a nest on the ground, a
+# canopy, and restarts (Tests/RunTwoStreamSEBAlbedo.cmake,
+# Tests/test_files/TwoStream_SEBAlbedo/check_two_stream_seb_albedo.py).
+function(add_test_two_stream_seb_albedo TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBAlbedo")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_files "${CMAKE_CURRENT_SOURCE_DIR}/test_files")
+    set(_nest "TwoStream_PrognosticSEBShallowNestSurfaceLayer")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBAlbedo.i"
+        "-DVEG_INPUT=${_files}/TwoStream_SEBLeafAreaDate/TwoStream_SEBLeafAreaDate.i"
+        "-DNEST_INPUT=${_files}/${_nest}/${_nest}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${_files}/TwoStream_SEBAlbedo/check_two_stream_seb_albedo.py"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBAlbedo.cmake)
+    # Each leg's logs, in the order of the run_in calls in Tests/RunTwoStreamSEBAlbedo.cmake:
+    # a new leg there needs its name here.
+    set(_logs "")
+    foreach(_leg off wet calendar two_level veg_off veg veg_diffuse nest)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/simulation.log")
+    endforeach()
+    foreach(_leg restart veg_restart)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/checkpoint.log"
+                          "${CURRENT_TEST_BINARY_DIR}/${_leg}/restart.log"
+                          "${CURRENT_TEST_BINARY_DIR}/${_leg}/fcompare.log")
+    endforeach()
+    list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/checker.log")
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${_logs}")
+endfunction(add_test_two_stream_seb_albedo)
+
+# C1 of the surface soil water from the soil and its water (erf.radiation.seb_moisture_c1_from_soil,
+# seb_surface_moisture_c1 in ERF_SimplifiedSEB.H) on the TwoStream_SEBSoilC1 deck: each column's
+# C1 is Noilhan and Planton (1989) Eq. 19 with C1sat of their Table 2 at its surface water; the
+# evaporation, and the snow's melt water through the hydrology, enter the surface layer times
+# C1; without the input, C1 = 1; across a restart; on two levels; and with the soil categories
+# of a wrfinput file (only with NetCDF and Python's netCDF4) (Tests/RunTwoStreamSEBSoilC1.cmake,
+# Tests/test_files/TwoStream_SEBSoilC1/check_two_stream_seb_soil_c1.py).
+function(add_test_two_stream_seb_soil_c1 TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSoilC1")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_map_dir "")
+    if(ERF_ENABLE_NETCDF)
+        execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                        RESULT_VARIABLE _netcdf4_status OUTPUT_QUIET ERROR_QUIET)
+        if(_netcdf4_status EQUAL 0)
+            set(_map_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBTypeMaps")
+        endif()
+    endif()
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSoilC1.i"
+        "-DVEG_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate/TwoStream_SEBLeafAreaDate.i"
+        "-DMAP_DIR=${_map_dir}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1/check_two_stream_seb_soil_c1.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSoilC1.cmake)
+    # Each leg's logs, in the order of the run_in calls in Tests/RunTwoStreamSEBSoilC1.cmake:
+    # a new leg there needs its name here.
+    set(_logs "")
+    foreach(_leg on off melt_on melt_off veg_on veg_off veg_melt_on veg_melt_off veg_run two_level map
+                 qmax_loam qmax_silt qmax_silt_loam)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/simulation.log")
+    endforeach()
+    foreach(_leg map qmax_loam qmax_silt qmax_silt_loam)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/make_wrfinput.log")
+    endforeach()
+    foreach(_leg restart veg_restart)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/checkpoint.log" "${CURRENT_TEST_BINARY_DIR}/${_leg}/restart.log")
+    endforeach()
+    list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log" "${CURRENT_TEST_BINARY_DIR}/checker.log")
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${_logs}")
+endfunction(add_test_two_stream_seb_soil_c1)
+
+# The terrain's shadow and the slope (erf.topo_shading, erf.slope_rad) on the two-stream
+# force-restore ground, on a ridge under a low sun: each column's net shortwave changes by the
+# absorbed share of the change of its direct shortwave down; with erf.slope_rad alone no
+# column is shaded and the factor is the incidence over the flat cosine; across a restart
+# (Tests/RunTwoStreamSEBTerrainShading.cmake,
+# Tests/test_files/TwoStream_SEBTerrainShading/check_two_stream_seb_terrain_shading.py).
+function(add_test_two_stream_seb_terrain_shading TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBTerrainShading")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    # The RRTMGP pair needs RRTMGP's AMReX backend (netCDF) and its tables.
+    set(_rrtmgp_input "")
+    if(ERF_ENABLE_NETCDF AND _rrtmgp_seb_tables_found)
+        set(_rrtmgp_input "${CURRENT_TEST_BINARY_DIR}/RRTMGP_SEBTerrainShading.i")
+    endif()
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBTerrainShading.i"
+        "-DRRTMGP_INPUT=${_rrtmgp_input}"
+        "-DRRTMGP_ROOT=${PROJECT_SOURCE_DIR}/Submodules/RRTMGP"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading/check_two_stream_seb_terrain_shading.py"
+        "-DSTEPS=4"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBTerrainShading.cmake)
+    # Each leg's logs, in the order of the run_in calls in Tests/RunTwoStreamSEBTerrainShading.cmake:
+    # a new leg there needs its name here.
+    set(_logs "")
+    foreach(_leg on off slope bld_on bld_off lev_on lev_off run rrtmgp_on rrtmgp_off rrtmgp_held)
+        list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/simulation.log")
+    endforeach()
+    foreach(_leg restart rrtmgp_restart)
+        foreach(_log checkpoint restart fcompare)
+            list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/${_leg}/${_log}.log")
+        endforeach()
+    endforeach()
+    list(APPEND _logs "${CURRENT_TEST_BINARY_DIR}/checker.log")
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 900
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${_logs}")
+endfunction(add_test_two_stream_seb_terrain_shading)
+
+# The leaf area index at the model date (erf.radiation.seb_leaf_area_index_follows_date,
+# noahmp_leaf_area_index_at in ERF_NoahMPVegetationTable.H) on the TwoStream_SEBLeafAreaDate
+# deck: each plotfile's value is Noah-MP's monthly table interpolated to the model date, in
+# both hemispheres and on two levels; a step restarted at a later date takes that date's
+# value, bit for bit as with the value given as a constant; and across a restart
+# (Tests/RunTwoStreamSEBLeafAreaDate.cmake,
+# Tests/test_files/TwoStream_SEBLeafAreaDate/check_two_stream_seb_leaf_area_date.py).
+function(add_test_two_stream_seb_leaf_area_date TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBLeafAreaDate")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBLeafAreaDate.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate/check_two_stream_seb_leaf_area_date.py"
+        "-DSTEPS=10"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBLeafAreaDate.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/date/simulation.log;${CURRENT_TEST_BINARY_DIR}/jump/simulation.log;${CURRENT_TEST_BINARY_DIR}/fixed/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_leaf_area_date)
 
 # The force-restore snow layer (erf.radiation.seb_snow_enable, ERF_ForceRestoreSnow.H) on the
 # TwoStream_SEBSnow deck: without snow, where the answers must be those of the deck without
@@ -727,6 +965,84 @@ function(add_test_two_stream_seb_snow TEST_NAME)
         ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/bare/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/simulation.log;${CURRENT_TEST_BINARY_DIR}/no_snow/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/full_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log;${CURRENT_TEST_BINARY_DIR}/ageing/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/ageing_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/ageing_veg/simulation.log;${CURRENT_TEST_BINARY_DIR}/ageing_two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/canopy_restart/fcompare.log")
 endfunction(add_test_two_stream_seb_snow)
 
+# The snow's own vapor flux of the force-restore surface
+# (erf.radiation.seb_snow_direct_sublimation, ERF_ForceRestoreSnow.H, ERF_SkinMoistureFlux.H)
+# on the TwoStream_SEBSnowSublimation deck, a snowpack on a closed canopy over a soil at its
+# wilting point: the snow takes the whole vapor flux where the form without the input gives
+# none (the old against the new), at most the snow there is over a step; frost forms on it
+# and goes to the soil; with a moist soil the soil column loses the flux less the snow's
+# part; with the canopy masking the snow lies on the open part; across a restart (fcompare)
+# and on two levels (Tests/RunTwoStreamSEBSnowSublimation.cmake,
+# Tests/test_files/TwoStream_SEBSnowSublimation/check_two_stream_seb_snow_sublimation.py).
+function(add_test_two_stream_seb_snow_sublimation TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBSnowSublimation")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBSnowSublimation.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_SEB_SNOW_SUBLIMATION_CHECKER}"
+        "-DSTEPS=10"
+        "-DDT=1.0"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBSnowSublimation.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1200
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/direct/simulation.log;${CURRENT_TEST_BINARY_DIR}/old/simulation.log;${CURRENT_TEST_BINARY_DIR}/limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/frost/simulation.log;${CURRENT_TEST_BINARY_DIR}/frost_old/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/masking/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_snow_sublimation)
+
+# The water on the leaves of the force-restore surface (erf.radiation.seb_canopy_interception,
+# ERF_ForceRestoreCanopyWater.H; Noilhan and Planton 1989, Sec. 5) on the
+# TwoStream_SEBCanopyWater deck: with dry leaves and no rain the answers are those without
+# the reservoir (fcompare), also with C1 from the soil and without a canopy; a restart across
+# the input prints its NOTE once; wet leaves dry and the soil loses only the rest of E; full leaves
+# give all of E; dew is held on the leaves and not by the soil; Kessler rain fills the leaves
+# by the vegetated fraction, they drip, and the budgets of the leaves and of the column close
+# each step, also with Ball-Berry stomata, with C1 from the soil, across a restart (fcompare)
+# and on two levels (Tests/RunTwoStreamSEBCanopyWater.cmake,
+# Tests/test_files/TwoStream_SEBCanopyWater/check_two_stream_seb_canopy_water.py).
+function(add_test_two_stream_seb_canopy_water TEST_NAME)
+    set(TEST_FILES_DIR "TwoStream_SEBCanopyWater")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/TwoStream_SEBCanopyWater.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_SEB_CANOPY_WATER_CHECKER}"
+        "-DSTEPS=10"
+        "-DRAIN_STEPS=60"
+        "-DDT=1.0"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTwoStreamSEBCanopyWater.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 1800
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;radiation"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/off/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle/simulation.log;${CURRENT_TEST_BINARY_DIR}/evap/simulation.log;${CURRENT_TEST_BINARY_DIR}/wet/simulation.log;${CURRENT_TEST_BINARY_DIR}/dew/simulation.log;${CURRENT_TEST_BINARY_DIR}/dew_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain_bb/simulation.log;${CURRENT_TEST_BINARY_DIR}/rain_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle/fcompare.log;${CURRENT_TEST_BINARY_DIR}/evap_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/off_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/off_bare_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_bare_c1/simulation.log;${CURRENT_TEST_BINARY_DIR}/idle_c1/fcompare.log;${CURRENT_TEST_BINARY_DIR}/idle_bare_c1/fcompare.log;${CURRENT_TEST_BINARY_DIR}/restart_new/restart.log;${CURRENT_TEST_BINARY_DIR}/restart_drop/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+endfunction(add_test_two_stream_seb_canopy_water)
+
 # The force-restore soil ice of the two-stream surface energy balance, on the
 # TwoStream_SEBSoilIce deck: cold soil without and with the soil ice, where the surface and
 # deep water must freeze at the rates of Boone et al. (2000) Eqs. 9-10 with the latent heat
@@ -764,7 +1080,7 @@ function(add_test_two_stream_seb_soil_ice TEST_NAME)
         PROCESSORS ${NP}
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;radiation"
-        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/deep_limit/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/drain/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/veg_ice0/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/restart/restart.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/two_level/simulation.log;${CURRENT_TEST_BINARY_DIR}/warm_on/fcompare.log;${CURRENT_TEST_BINARY_DIR}/melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_melt_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_melt/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/checkpoint.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/restart.log;${CURRENT_TEST_BINARY_DIR}/snow_heat_restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/veg_freeze/simulation.log;${CURRENT_TEST_BINARY_DIR}/checker.log")
 endfunction(add_test_two_stream_seb_soil_ice)
 
 # The land mask in the two-stream force-restore balance: the case's deck with erf.is_land = 1
@@ -954,8 +1270,10 @@ endfunction(add_test_pi_drift)
 # "turning this output on does not change the answer": OFF_OPTIONS and ON_OPTIONS are the
 # two option sets, COMMON_OPTIONS go to both, and REQUIRE_ON_FILE names a file the on leg
 # must write and the off leg must not, so a misspelled option cannot pass as agreement.
+# FCOMPARE_RTOL is for an option that changes the answer by roundoff: PLTFILE must agree to that
+# relative tolerance and must not be identical.
 function(add_test_option_parity TEST_NAME TEST_FILES_DIR PLTFILE)
-    set(oneValueArgs "COMMON_OPTIONS" "OFF_OPTIONS" "ON_OPTIONS" "REQUIRE_ON_FILE" "RUN_TIMEOUT")
+    set(oneValueArgs "COMMON_OPTIONS" "OFF_OPTIONS" "ON_OPTIONS" "REQUIRE_ON_FILE" "RUN_TIMEOUT" "FCOMPARE_RTOL")
     cmake_parse_arguments(ADD_TEST_OP "" "${oneValueArgs}" "" ${ARGN})
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -983,6 +1301,7 @@ function(add_test_option_parity TEST_NAME TEST_FILES_DIR PLTFILE)
         "-DOFF_OPTIONS=${ADD_TEST_OP_OFF_OPTIONS}"
         "-DON_OPTIONS=${ADD_TEST_OP_ON_OPTIONS}"
         "-DREQUIRE_ON_FILE=${ADD_TEST_OP_REQUIRE_ON_FILE}"
+        "-DFCOMPARE_RTOL=${ADD_TEST_OP_FCOMPARE_RTOL}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunOptionParity.cmake)
     set_tests_properties(${TEST_NAME}
         PROPERTIES
@@ -1995,6 +2314,24 @@ add_test_at_rest_terrain_outflow(AtRestTerrainOutflow "plt00200" 1.0e-8 0.1 "xy"
 # perturbation from, must be in discrete hydrostatic balance with the level's top cells.  Without
 # that, max|w| reaches 4e-8 by step 200 (the coordinate surfaces keep the terrain's shape aloft)
 add_test_field_bounds(AtRestTerrain2LevPartialDepth "plt00200" z_velocity -1.0e-10 1.0e-10)
+# A dry atmosphere at rest on a flat mesh with two refined levels on the ground: level 1 reaches the
+# slip walls in x, stops at mid-height, and is not the finest level, so its base state is the nested
+# one (build_nested_base_state).  The fill of that base state's ghost cells outside the walls must
+# stay inside the level's own boxes in z; it ran over the domain's whole height, past the top of the
+# boxes, and wrote outside the base state's memory.
+add_test_field_bounds(AtRestFlat3LevPartialDepth "plt00050" z_velocity -1.0e-10 1.0e-10)
+# Two-way coupling with a prognostic (rho KE) on the finer level only (Deardorff over Smagorinsky2D):
+# the reflux must not add to (rho KE) of the coarse level, whose closure never advects or dissipates
+# it.  With that reflux the coarse cells downwind of the refined level collected KE that its ghost
+# cells took back in, and the maximum, 0.1 at the start, passed 0.99 by step 200.
+add_test_field_bounds(TwoWay_KE_OneLevelClosure "plt00200" rhoKE -1.0e-12 0.2)
+# The reverse, Smagorinsky2D over Deardorff: the finer level's (rho KE), which nothing evolves, must not
+# be averaged down onto the coarse level, nor the coarse level's own flux be refluxed.  The uniform
+# KE of the coarse level must decay as it does alone, to 0.0693; it grew to 0.76.
+add_test_field_bounds(TwoWay_KE_CoarseClosure "plt00200" rhoKE -1.0e-12 0.0694 MAX_LO 0.0692)
+# Both levels carry (rho KE), but only the finer one advects it (erf.advect_tke): no reflux either.
+# With it the run stopped with a floating-point exception before step 50.
+add_test_field_bounds(TwoWay_KE_AdvectOneLevel "plt00200" rhoKE -1.0e-12 2.0)
 # Implicit Rayleigh damping of w, the default on an anelastic level: anelastic flow over the Schar
 # mountain with Rayleigh damping of w at rayleigh_dampcoef * dt = 3.  Damped implicitly, w stays at
 # the mountain-wave value (max |w| 1.68 m/s); with erf.rayleigh_damping_type = SlowExplicit it
@@ -2229,12 +2566,31 @@ add_test_field_bounds(PBLH_PatchAloft "plt2d00004" pblh 400.0 600.0)
 # Native WDM6 surface snow from the fallout through the bottom face, not the fall speed there:
 # ~0.009 mm after 100 s, where the fall speeds gave ~8,600 mm (erf-model/ERF#4364)
 add_test_field_bounds(WDM6_ColdBubble_SnowAccum "plt00200" snow_accum 0.0 1.0)
+# The same bubble on two levels, with a fine patch over it that stops short of the ground: a
+# smoke test of WDM6's rain-number (RhoQ9) sedimentation fluxes across coarse/fine faces
+# (#5629). The patch exists from t = 0, which the Bubble initializer used to refuse. The run
+# must finish with rain number present (max ~4.5e4 m^-3 at t = 72.8 s). The minimum is
+# -0.465 m^-3, in the coarse cell under the patch's bottom face, which the reflux leaves
+# negative (erf-model/ERF#5652); raise LO to 0 once that is fixed.
+set(TEST_FILES_DIR WDM6_ColdBubble_SnowAccum)
+add_test_field_bounds(WDM6_ColdBubble_SnowAccum_TwoLevel "plt00200" nr -1.0 1.0e6
+                      MAX_LO 1.0e4 INPUT WDM6_ColdBubble_SnowAccum_TwoLevel.i)
+unset(TEST_FILES_DIR)
 # The same patch on one box and on 8 x 8 columns: the coarse heights the patch takes, and the
 # length cap and eddy viscosity they set, must not depend on the decomposition
 add_test_box_parity(PBLH_FinePatch_BoxParity PBLH_FinePatch "plt00004"
     COMMON_OPTIONS "erf.input_sounding_file=${CMAKE_CURRENT_BINARY_DIR}/test_files/PBLH_FinePatch_BoxParity/sounding_inversion"
     REFERENCE_OPTIONS "amr.max_grid_size=1024"
     SPLIT_OPTIONS "amr.max_grid_size_x=8 amr.max_grid_size_y=8 amr.max_grid_size_z=64")
+# An L-shaped level 1 aloft on its own grids and with those grids split in z (and level 0 in x):
+# (rho w) takes the coarse level's rate of change only on the coarse/fine z-faces, so a face
+# between two boxes of level 1 is advanced as it is inside a box (erf-model/ERF#5653).  Dry and
+# compressible without substeps, the two runs agree to the last bit; before the fix the split run
+# differed by 1e-3 in z_velocity after 5 steps.  Level 1 exists from t = 0, on boxes that hold
+# part of the column.
+add_test_box_parity(FineLevelZSplitParity FineLevelZSplitParity "plt00005"
+    REFERENCE_OPTIONS "amr.max_grid_size=1024"
+    SPLIT_OPTIONS "amr.no_box_split_dir=-1 amr.max_grid_size_x=50 amr.max_grid_size_y=1024 amr.max_grid_size_z=1024 8")
 endif()
 endif()
 
@@ -2535,6 +2891,16 @@ if(ERF_ENABLE_PARTICLES AND Python3_Interpreter_FOUND)
         "--mpi-preflags=${_species_mpi_preflags}" "--ranks=${_species_ranks}")
     set_tests_properties(SDM_DSDProbes PROPERTIES WORKING_DIRECTORY "${_probe_dir}"
         TIMEOUT 600 PROCESSORS ${_species_ranks} LABELS "regression;restart;particles")
+    set(_wall_interp_dir "${CMAKE_CURRENT_BINARY_DIR}/test_files/CloudChamber_SDM_WallInterp")
+    file(MAKE_DIRECTORY "${_wall_interp_dir}")
+    add_test(NAME CloudChamber_SDM_WallInterp COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_files/CloudChamber_SDM_WallInterp/check_sdm_wall_interp.py"
+        "--exe=$<TARGET_FILE:erf_exec>"
+        "--input=${CMAKE_CURRENT_SOURCE_DIR}/test_files/CloudChamber_SDM_WallInterp/CloudChamber_SDM_WallInterp.i"
+        "--mpi-exec=${_species_mpi_exec}" "--mpi-numproc-flag=${MPIEXEC_NUMPROC_FLAG}"
+        "--mpi-preflags=${_species_mpi_preflags}" "--ranks=${_species_ranks}")
+    set_tests_properties(CloudChamber_SDM_WallInterp PROPERTIES WORKING_DIRECTORY "${_wall_interp_dir}"
+        TIMEOUT 600 PROCESSORS ${_species_ranks} LABELS "regression;particles")
     set(_anelastic_options "erf.input_sounding_file=${_species_input}/input_sounding erf.c_p=1200 erf.Cs=2 super_droplets_moisture.include_phase_change=true super_droplets_moisture.num_substeps_phase_change=2 super_droplets_moisture.initial_phase_change_relaxation=true super_droplets_moisture.initial_phase_change_relaxation_time=0.02")
     # Motivation: Restart reconstruction must preserve the active phase-change
     # trajectory with base pressure and a nondefault heat capacity.
@@ -2709,6 +3075,8 @@ add_test_r(DensityCurrent_anelastic          ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2              ""  "erf_exec" "plt00010")
 add_test_r(DensityCurrent_detJ2_nosub        ""  "erf_exec" "plt00020")
 add_test_r(DensityCurrent_detJ2_MT           ""  "erf_exec" "plt00010")
+# Velocity Verlet acoustic substeps (erf.substep_verlet) over a static terrain-fitted mesh
+add_test_r(SubstepVerlet_WoABubble           ""  "erf_exec" "plt00010")
 add_test_r(EkmanSpiral                       ""  "erf_exec" "plt00010")
 add_test_r(IsentropicVortexStationary        ""  "erf_exec" "plt00010")
 add_test_r(IsentropicVortexAdvecting         ""  "erf_exec" "plt00010")
@@ -2891,6 +3259,53 @@ add_test_r(Terrain2Lev_STF_transform         ""  "erf_exec" "plt00010")
 add_test_r(Terrain2Lev_CfZFaceOmega          ""  "erf_exec" "plt00010")
 add_test_r(RayleighDamping                   ""  "erf_exec" "plt00100")
 add_test_r(ScalarAdvectionUniformU           ""  "erf_exec" "plt00020")
+
+# erf.advance_atmosphere = false: the state of the atmosphere is held while the time advances.
+# The held run takes 4 steps of 1 s where the deck's CFL limit is about 1e-3 s; the plotfile
+# at step 4 must equal the one at step 0 exactly, the log must show TIME = 4 with DT = 1, a
+# control run with the atmosphere advancing must change the state, a held run restarted
+# from the control's checkpoint must end with the checkpoint's state, and a run restarted from
+# the held run's checkpoint with the atmosphere advancing must check erf.fixed_dt again
+# (RunHeldAtmosphere.cmake).
+function(add_test_held_atmosphere TEST_NAME TEST_FILES_DIR STEPS FIXED_DT EXPECTED_END)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/${TEST_FILES_DIR}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DSTEPS=${STEPS}"
+        "-DFIXED_DT=${FIXED_DT}"
+        "-DEXPECTED_END=${EXPECTED_END}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunHeldAtmosphere.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 900
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/held/simulation.log;${CURRENT_TEST_BINARY_DIR}/held/fcompare.log;${CURRENT_TEST_BINARY_DIR}/control/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/back/simulation.log")
+endfunction(add_test_held_atmosphere)
+add_test_held_atmosphere(HeldAtmosphere_ScalarAdvection ScalarAdvectionUniformU 4 1.0 "TIME = 4 DT = 1")
+add_test_abort(HeldAtmosphere_NeedsFixedDt ${CMAKE_CURRENT_SOURCE_DIR}/test_files/ScalarAdvectionUniformU
+               ScalarAdvectionUniformU.i
+               "erf.advance_atmosphere = false needs erf.fixed_dt"
+               "erf.advance_atmosphere=false")
+add_test_abort(HeldAtmosphere_NeedsOneLevel ${CMAKE_CURRENT_SOURCE_DIR}/test_files/ScalarAdvectionUniformU
+               ScalarAdvectionUniformU.i
+               "erf.advance_atmosphere = false needs amr.max_level = 0"
+               "erf.advance_atmosphere=false erf.fixed_dt=1.0 amr.max_level=1")
+# a moving mesh: its heights are advanced in the step that does not run
+add_test_abort(HeldAtmosphere_NoMovingMesh ${CMAKE_CURRENT_SOURCE_DIR}/test_files/ScalarDiffusion_Reflux
+               ScalarDiffusion_Reflux.i
+               "erf.advance_atmosphere = false cannot be combined with erf.terrain_type = MovingFittedMesh"
+               "amr.max_level=0 erf.terrain_type=MovingFittedMesh prob.custom_terrain_type=MovingSineWave prob.Ampl=0 erf.molec_diff_type=None erf.fixed_dt=0.01 erf.advance_atmosphere=false")
 add_test_r(ScalarAdvectionShearedU           ""  "erf_exec" "plt00080")
 add_test_r(ScalarAdvDiff_order2              ""  "erf_exec" "plt00020")
 add_test_r(ScalarAdvDiff_order3              ""  "erf_exec" "plt00020")
@@ -2912,6 +3327,7 @@ add_test_r(MSF_Sub_IsentropicVortexAdv       ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST                          ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF                 ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF_WOA             ""  "erf_exec" "plt00010")
+add_test_r(ABL_MOST_IMP_DIFF_WOA_HSE         ""  "erf_exec" "plt00010")
 add_test_r(ABL_MOST_IMP_DIFF_TKE
     ""
     "erf_exec"
@@ -3331,6 +3747,22 @@ endif()
 if(ERF_ENABLE_MPI AND NOT WIN32)
 add_test_restart_parity(MoistBubble_Kessler_Restart MoistBubble_Kessler_Restart 4 8
     FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
+# The same with erf.lagged_mp_heating: the last step's microphysical heating, which the next
+# step's dycore applies, must come back from the checkpoint, or the restart differs.
+add_test_restart_parity(MoistBubble_Kessler_LaggedHeating_Restart MoistBubble_Kessler_Restart 4 8
+    COMMON_OPTIONS "erf.lagged_mp_heating=true"
+    FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
+# The same as a pseudo-incompressible run, whose constraint previews the microphysical heating
+# (diagnosed in saturated cells, the last step's elsewhere): the restarted run must match.
+add_test_restart_parity(MoistBubble_Kessler_PI_Restart MoistBubble_Kessler_Restart 4 8
+    COMMON_OPTIONS "erf.compressibility_type=PseudoIncompressible erf.fixed_dt=1.0"
+    FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
+# The same as a pseudo-incompressible run: its constraint holds rho theta_m = rho theta (1 + R_v/R_d q_v)
+# at rho0 theta_m0, so after 10 steps PI DRIFT, max |rho theta_m - rho0 theta_m0| / (rho0 theta_m0),
+# is about 1e-6.  (Holding the dry rho theta leaves it at 1e-2 from the start, and taking q_v from
+# the state the projection is given, whose moisture a stage updates only after the projection, near 1e-4.)
+add_test_pi_drift(MoistBubble_Kessler_PI_Drift MoistBubble_Kessler_Restart -5
+    OPTIONS "erf.compressibility_type=PseudoIncompressible erf.fixed_dt=1.0 erf.check_int=-1 erf.plot_int_1=-1")
 add_test_restart_parity(CloudChamber_WDM6_Restart CloudChamber_WDM6_Restart 2 4
     FCOMPARE_RTOL "0.0" FCOMPARE_ATOL "0.0")
 if(ERF_PRECISION STREQUAL "DOUBLE")
@@ -3401,7 +3833,21 @@ add_test_restart_parity(ABL_BndryPlanes_Stale ABL_BndryPlanes_Restart 4 8
 #                  the boundary type of the component index left qv at 0.
 #                  With one scalar the two coincide and the test checks the plain
 #                  read.
+#   _RefinedLevel: the reader starts with a refined level on its inflow face. The
+#                  gridding that follows level 0 at a fresh start tags level 0,
+#                  which fills its ghost cells from the planes; they were read only
+#                  after that gridding, and the run stopped with a segmentation
+#                  fault in ReadBndryPlanes::interp_in_time.
+# Arguments after MAX are further inputs for the reader; with any, the reader's
+# last plotfile must hold a refined level.
 function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
+    set(_reader_options "${ARGN}")
+    set(_require_level_1 OFF)
+    if(_reader_options)
+        set(_require_level_1 ON)
+    endif()
+    # The reader's options go through the -D below as one string, with | between them
+    string(REPLACE ";" "|" _reader_options "${_reader_options}")
     set(TEST_FILES_DIR BndryPlanes_Ingest)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -3419,6 +3865,8 @@ function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
         "-DFIELD=${FIELD}"
         "-DMIN=${MIN}"
         "-DMAX=${MAX}"
+        "-DREADER_OPTIONS=${_reader_options}"
+        "-DREQUIRE_LEVEL_1=${_require_level_1}"
         -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesIngest.cmake)
     set_tests_properties(${TEST_NAME} PROPERTIES
         TIMEOUT 600
@@ -3428,6 +3876,86 @@ function(add_test_bndry_planes_ingest TEST_NAME READ_VARS FIELD MIN MAX)
 endfunction()
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_VelocityOnly "velocity" x_velocity 4.5 15.0)
 add_test_bndry_planes_ingest(BndryPlanes_Ingest_Qv "temperature density velocity qv" qv 1.0e-4 6.0e-3)
+add_test_bndry_planes_ingest(BndryPlanes_Ingest_RefinedLevel "velocity" x_velocity 4.5 15.0
+    "amr.max_level=1" "amr.ref_ratio=2 2 2" "amr.n_error_buf=0" "erf.refinement_indicators=box1"
+    "erf.box1.max_level=1" "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+# Planes read on an inflow face that a refined level touches, in an anelastic run
+# (Tests/RunBndryPlanesFineLevelInflow.cmake): the writer's planes vary along the face, the
+# reader's density is uniform, and divU of the reader's last plotfile must lie within TOL of
+# zero on both levels. The coarse/fine fill of the fine level's momenta, which the projection
+# makes just before it solves, also set the fine faces on the inflow face (to the value
+# interpolated from the coarse level); the projection, for which that face is a Neumann face,
+# balanced that value, and the planes' value, put back by the next fill, left a divergence in
+# the first fine cells: 6.0e-3 1/s (_XFace) and 4.3e-3 1/s (_YFace) on development, against
+# 1.0e-4 and 9.9e-7 now, which is what the solver leaves in these set-ups without a refined
+# level on the face (the x faces of _XFace are an inflow and an outflow face, those of _YFace
+# are periodic). The reader makes its refined level at the first regrid after a restart.
+# The arguments after TOL are options for the reader, except those after WRITER_OPTIONS,
+# which go to the writer (_XHiFace turns the writer's flow to -x so that xhi is an inflow face).
+# FILES names another directory of decks (default BndryPlanes_AnelasticFineLevelInflow) and
+# VARIABLE another plotfile variable to bound (default divU).
+function(add_test_bndry_planes_fine_level_inflow TEST_NAME TOL)
+    cmake_parse_arguments(_arg "" "FILES;VARIABLE" "WRITER_OPTIONS" ${ARGN})
+    # The options go through the -D below as one string each, with | between them
+    string(REPLACE ";" "|" _reader_options "${_arg_UNPARSED_ARGUMENTS}")
+    string(REPLACE ";" "|" _writer_options "${_arg_WRITER_OPTIONS}")
+    set(_files BndryPlanes_AnelasticFineLevelInflow)
+    if(_arg_FILES)
+        set(_files ${_arg_FILES})
+    endif()
+    set(TEST_FILES_DIR ${_files})
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DFEXTREMA=${FEXTREMA_EXE}"
+        "-DWRITER=${CURRENT_TEST_BINARY_DIR}/${_files}_Writer.i"
+        "-DREADER=${CURRENT_TEST_BINARY_DIR}/${_files}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DREADER_OPTIONS=${_reader_options}"
+        "-DWRITER_OPTIONS=${_writer_options}"
+        "-DTOL=${TOL}"
+        "-DVARIABLE=${_arg_VARIABLE}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunBndryPlanesFineLevelInflow.cmake)
+    set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        LABELS "regression"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/writer.log;${CURRENT_TEST_BINARY_DIR}/reader.log;${CURRENT_TEST_BINARY_DIR}/fextrema.log")
+endfunction()
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XFace 1.0e-3
+    "geometry.is_periodic=0 1 0" "xlo.type=Inflow" "xhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_YFace 1.0e-5
+    "geometry.is_periodic=1 0 0" "ylo.type=Inflow" "yhi.type=Outflow" "prob.U_0=0.0" "prob.V_0=10.0"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=768. 512. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflow_XHiFace 1.0e-3
+    "geometry.is_periodic=0 1 0" "xlo.type=Outflow" "xhi.type=Inflow" "prob.U_0=-10.0"
+    "erf.box1.in_box_lo=512. 256. 0." "erf.box1.in_box_hi=768. 768. 512."
+    WRITER_OPTIONS "prob.U_0=-10.0")
+# The same faces with the planes of a steady parallel shear flow, u = v = 5 + 0.01 z m/s, and
+# a reader that starts from that flow, so that the vertical velocity must stay zero; the
+# refined level covers the lower half of the domain from the inflow face. The fine faces on
+# the inflow face took the normal velocity interpolated linearly between the plane cell
+# centers, whose mean over a plane cell is not the plane value; the coarse level put the plane
+# value back on its own face at every step, and the difference in volume flux left through
+# the top of the refined level: |w| reached 0.19 m/s after 40 steps on development and grew
+# by about 0.05 m/s every 10 steps, on both faces. With the reconstruction from the plane
+# value and centered slopes, which keeps the plane's mean over every plane cell, |w| stays
+# below 0.026 m/s and decays; that remainder sits in the fine cell at the bottom of the inflow
+# face, where the refined level made at the regrid is interpolated from the coarse level.
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflowShear_XFace 5.0e-2
+    FILES BndryPlanes_AnelasticFineLevelInflowShear VARIABLE z_velocity
+    "geometry.is_periodic=0 1 0" "xlo.type=Inflow" "xhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=512. 768. 512.")
+add_test_bndry_planes_fine_level_inflow(BndryPlanes_AnelasticFineLevelInflowShear_YFace 5.0e-2
+    FILES BndryPlanes_AnelasticFineLevelInflowShear VARIABLE z_velocity
+    "geometry.is_periodic=1 0 0" "ylo.type=Inflow" "yhi.type=Outflow"
+    "erf.box1.in_box_lo=256. 256. 0." "erf.box1.in_box_hi=768. 512. 512.")
 # Planes ingested on the x faces of a y-periodic domain, from a writer whose planes vary
 # along y (Tests/RunBndryPlanesGold.cmake): the ghost cells beside the x faces at the y seam
 # take the plane at the periodic image, as the interior cells across the seam do. The reader's
@@ -3523,6 +4051,68 @@ if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
       ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/topo_off/simulation.log;${CURRENT_TEST_BINARY_DIR}/topo_on/simulation.log;${CURRENT_TEST_BINARY_DIR}/plt00003_parity.log;${CURRENT_TEST_BINARY_DIR}/plt_lsm_2D_00003_parity.log")
   # setup_test() reads TEST_FILES_DIR whenever it is set, so leaving it here made every
   # later setup_test() caller copy this folder (ThinBody_GradP then had no inputs file)
+  unset(TEST_NAME)
+  unset(TEST_FILES_DIR)
+endif()
+
+# A fixed-sun height-map building on flat ground must shadow the direct beam
+# delivered by RRTMGP to SLM. The cube and its shadow cross x/y box boundaries.
+if(ERF_ENABLE_RRTMGP AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
+  set(TEST_NAME ImmersedBuildingRadiation_SLM)
+  set(TEST_FILES_DIR ImmersedBuildingRadiationSLM)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+      "-DNRANKS=${NP}"
+      "-DTEST_EXE=${TEST_EXE}"
+      "-DCONFIG=$<CONFIG>"
+      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/ImmersedBuildingRadiationSLM.i"
+      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+      "-DFEXTREMA=${FEXTREMA_EXE}"
+      "-DRRTMGP_ROOT=${PROJECT_SOURCE_DIR}/Submodules/RRTMGP"
+      "-DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt"
+      -P ${PROJECT_SOURCE_DIR}/Tests/RunImmersedBuildingRadiationSLM.cmake)
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 600
+      PROCESSORS ${NP}
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;radiation;immersed-forcing;slm"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
+  unset(TEST_NAME)
+  unset(TEST_FILES_DIR)
+endif()
+
+# The same immersed-building fixture through TwoStream: retain its direct beam,
+# apply the shared correction, and pass direct/diffuse forcing to SLM.  The
+# runner's RRTMGP data setup is optional because this path has no table files.
+if(ERF_ENABLE_MPI AND ERF_ENABLE_FCOMPARE AND NOT WIN32)
+  set(TEST_NAME ImmersedBuildingRadiation_TwoStream_SLM)
+  set(TEST_FILES_DIR ImmersedBuildingRadiationSLM)
+  setup_test()
+  resolve_test_exe("" "erf_exec" TEST_EXE)
+  add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+      "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+      "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+      "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+      "-DNRANKS=${NP}"
+      "-DTEST_EXE=${TEST_EXE}"
+      "-DCONFIG=$<CONFIG>"
+      "-DINPUT=${CURRENT_TEST_BINARY_DIR}/ImmersedBuildingRadiationSLM.i"
+      "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+      "-DFEXTREMA=${FEXTREMA_EXE}"
+      "-DHEIGHT_FILE=${PROJECT_SOURCE_DIR}/Tests/test_files/IBSEB_Cube/cube_40m_10m_32x32.txt"
+      "-DRUNTIME_OPTIONS=erf.radiation_model=TwoStream erf.fixed_total_solar_irradiance=1361"
+      "-DALLOW_ZERO_SHADOW_SW=ON"
+      -P ${PROJECT_SOURCE_DIR}/Tests/RunImmersedBuildingRadiationSLM.cmake)
+  set_tests_properties(${TEST_NAME} PROPERTIES
+      TIMEOUT 600
+      PROCESSORS ${NP}
+      WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+      LABELS "regression;radiation;immersed-forcing;slm;twostream"
+      ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/run/simulation.log")
   unset(TEST_NAME)
   unset(TEST_FILES_DIR)
 endif()
@@ -3871,6 +4461,21 @@ if(NOT WIN32)
   add_test_abort(RANS_RtMinBelowCmuNumeratorZero ${_canopy_dir} ForestCanopyRANS_Uniform.i
                  "erf.Rt_min must be > -erf.Cmu0/0.108"
                  "erf.Cmu0=0.3")
+  # Input checks of the long-tail stable mixing (erf.rans_long_tail_length)
+  add_test_abort(RANSLongTail_Range ${_canopy_dir} ForestCanopyRANS_Uniform.i
+                 "erf.rans_long_tail_length must be finite and >= 0"
+                 "erf.rans_long_tail_length=-1")
+  add_test_abort(RANSLongTail_NeedsKEqn ${_canopy_dir} ForestCanopyRANS_Uniform.i
+                 "erf.rans_long_tail_length needs erf.rans_type = kEqn"
+                 "erf.rans_type=None erf.les_type=Smagorinsky erf.Cs=0.1 erf.forest_canopy_tke=false 'erf.rans_long_tail_length=30 50'")
+  add_test_abort(RANSLongTail_NeedsNoPBL ${PROJECT_SOURCE_DIR}/Exec/CanonicalTests/Canonical_RANS/Neutral_ABL_Flat
+                 inputs_neutral
+                 "erf.rans_long_tail_length needs erf.pbl_type = None"
+                 "erf.use_fft=false erf.pbl_type=YSU erf.rans_long_tail_length=30")
+  add_test_abort(RANSLongTail_NeedsConsistentDiffusivities ${PROJECT_SOURCE_DIR}/Exec/CanonicalTests/Canonical_RANS/Neutral_ABL_Flat
+                 inputs_neutral
+                 "erf.rans_long_tail_length needs erf.rans_consistent_diffusivities = true"
+                 "erf.use_fft=false erf.rans_consistent_diffusivities=false erf.rans_long_tail_length=30")
   add_test_abort(RANSRealizability_Range ${_canopy_dir} ForestCanopyRANS_Uniform.i
                  "erf.rans_realizability must be 0 .off. or in"
                  "erf.rans_realizability=20")
@@ -3937,6 +4542,11 @@ if(NOT WIN32)
                       "erf.rans_realizability reset to 0 on level 0")
   add_test_rans_reset(RANSRealizability_EqualListResetOnLESLevel "'erf.rans_realizability=0.309 0.309'"
                       "erf.rans_realizability reset to 0 on level 0")
+  # the same for the long-tail stable mixing
+  add_test_rans_reset(RANSLongTail_SingleValueResetOnLESLevel "erf.rans_long_tail_length=30"
+                      "erf.rans_long_tail_length reset to 0 on level 0")
+  add_test_rans_reset(RANSLongTail_EqualListResetOnLESLevel "'erf.rans_long_tail_length=30 30'"
+                      "erf.rans_long_tail_length reset to 0 on level 0")
   # the same for the shear stencil of the closure: one value, reset where there is no closure
   add_test_rans_reset(RANSShearStencil_SingleValueResetOnLESLevel "erf.rans_shear_stencil=log_law"
                       "erf.rans_shear_stencil reset to central on level 0")
@@ -4076,6 +4686,22 @@ if(NOT WIN32)
                  MassSource.i
                  "erf.mass_source needs erf.compressibility_type = FullyCompressible"
                  "erf.compressibility_type=Anelastic")
+endif()
+
+# A domain that is periodic in z cannot hold a hydrostatic base state, so gravity stops the run at
+# start-up; and a fully compressible run that the dycore would treat as periodic in z cannot use
+# the acoustic substeps, whose implicit vertical solve holds w fixed at the bottom and top faces
+if(NOT WIN32)
+  add_test_abort(PeriodicZ_GravityAbort
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TriplyPeriodicAnelastic
+                 TriplyPeriodicAnelastic.i
+                 "A domain that is periodic in z needs erf.use_gravity = false"
+                 "erf.use_gravity=true")
+  add_test_abort(PeriodicZ_CompressibleSubstepAbort
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TriplyPeriodicAnelastic
+                 TriplyPeriodicAnelastic.i
+                 "A fully compressible level that is periodic in z needs erf.timestepping_type = RK3_NoSubstepping"
+                 "erf.compressibility_type=FullyCompressible erf.timestepping_type=RK3_ImplicitSubstep amr.no_box_split_dir=2")
 endif()
 
 # The projection on a stretched mesh that is periodic in z has no solver: it stops with the same
@@ -4282,9 +4908,26 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
     # The same deck with the force-restore hydrology: rain in, runoff, the deep reservoir,
     # drainage and the deep temperature, across a restart and on two levels.
     add_test_two_stream_seb_hydrology(TwoStream_SEBHydrology)
+    # The surface heat capacity of each column from its soil and its deep water.
+    add_test_two_stream_seb_soil_heat_capacity(TwoStream_SEBSoilHeatCapacity)
+    # The ground's albedo from the soil water and the sun
+    add_test_two_stream_seb_albedo(TwoStream_SEBAlbedo)
+    # C1 of the surface soil water of each column from its soil and its surface water.
+    add_test_two_stream_seb_soil_c1(TwoStream_SEBSoilC1)
+    # The terrain's shadow and the slope on the force-restore ground.
+    add_test_two_stream_seb_terrain_shading(TwoStream_SEBTerrainShading)
+    # The leaf area index of the canopy at the model date.
+    add_test_two_stream_seb_leaf_area_date(TwoStream_SEBLeafAreaDate)
     # The force-restore snow layer on its own deck: no snow, melting, melting away, across a
     # restart and on two levels.
     add_test_two_stream_seb_snow(TwoStream_SEBSnow)
+    # The snow-covered part of a column sublimating at the potential rate: against the form
+    # without the input, the limit of the snow there is, frost, a moist soil, the canopy
+    # masking, across a restart and on two levels.
+    add_test_two_stream_seb_snow_sublimation(TwoStream_SEBSnowSublimation)
+    # The water on the leaves: interception of rain, dew, evaporation from wet leaves and
+    # drip, across a restart and on two levels.
+    add_test_two_stream_seb_canopy_water(TwoStream_SEBCanopyWater)
     # The force-restore soil ice on its own deck: freezing, the depth limit, melting, no ice,
     # under snow, under a canopy and with drainage, across a restart and on two levels.
     add_test_two_stream_seb_soil_ice(TwoStream_SEBSoilIce)
@@ -4309,6 +4952,266 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSurfaceLayerFluxes.i
                  "seb_hfx_default = 10 is not used"
                  "erf.radiation.seb_hfx_default=10")
+
+  # Each start-up check of erf.radiation.seb_heat_capacity_from_soil_water stops the
+  # run with its own message: one step of a deck that reaches it.
+  set(_shc erf.radiation.seb_heat_capacity_from_soil_water=true)
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_prognostic_enable"
+                 "${_shc} erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsSoilType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_soil_type"
+                 "${_shc}")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortNeedsDeep
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_heat_capacity_from_soil_water = true needs erf.radiation.seb_deep_prognostic_enable"
+                 "${_shc} erf.radiation.seb_soil_type=6")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortGiven
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "do not give erf.radiation.seb_surface_heat_capacity as well"
+                 "erf.radiation.seb_surface_heat_capacity=1.0e5")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortSnow
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_snow_enable"
+                 "erf.radiation.seb_snow_enable=true")
+  add_test_abort(TwoStream_SEBSoilHeatCapacityAbortSoilIce
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilHeatCapacity
+                 TwoStream_SEBSoilHeatCapacity.i
+                 "seb_heat_capacity_from_soil_water = true cannot be used with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_soil_freezing_enable=true")
+
+  # Each start-up check of erf.radiation.seb_albedo_saturated and seb_albedo_sun_angle stops
+  # the run with its own message; the Note tests look for the NOTEs of a run that goes on.
+  add_test_abort(TwoStream_SEBAlbedoAbortNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated needs erf.radiation.seb_prognostic_enable"
+                 "erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBAlbedoAbortNeedsFluxes
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated needs erf.radiation.seb_use_radiation_fluxes"
+                 "erf.radiation.seb_use_radiation_fluxes=false")
+  add_test_abort(TwoStream_SEBAlbedoAbortDiffuse
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "surface_albedo_sw_diffuse cannot be given with erf.radiation.seb_albedo_saturated"
+                 "erf.radiation.surface_albedo_sw_diffuse=0.2")
+  add_test_abort(TwoStream_SEBAlbedoAbortSaturatedAboveDry
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated must be in .0, surface_albedo_sw."
+                 "erf.radiation.seb_albedo_saturated=0.25")
+  add_test_abort(TwoStream_SEBAlbedoAbortSaturatedNegative
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated must be in .0, surface_albedo_sw."
+                 "erf.radiation.seb_albedo_saturated=-0.1")
+  add_test_abort(TwoStream_SEBAlbedoAbortMap
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated cannot be used with erf.radiation.seb_albedo_from_file"
+                 "erf.radiation.seb_albedo_from_file=true")
+  add_test_abort(TwoStream_SEBAlbedoAbortNoShortwave
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "seb_albedo_saturated needs the two-stream shortwave"
+                 "erf.radiation.sw_enabled=false")
+  add_test_abort(TwoStream_SEBAlbedoAbortTooBright
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "must be at most 1/2.14 = 0.467"
+                 "erf.radiation.surface_albedo_sw=0.47")
+  add_test_abort(TwoStream_SEBAlbedoAbortDryOutOfReachNote
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "Noah-MP.s soil albedo rises at most 0.11 above it"
+                 "erf.radiation.surface_albedo_sw=0.30")
+  add_test_abort(TwoStream_SEBAlbedoAbortSunNotSelected
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_albedo_sun_angle = true needs the force-restore ground"
+                 "erf.radiation.seb_albedo_sun_angle=true erf.radiation_model=None")
+  add_test_abort(TwoStream_SEBAlbedoAbortWetNotSelected
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_albedo_saturated needs the force-restore ground"
+                 "erf.radiation.seb_albedo_saturated=0.15 erf.radiation_model=None")
+  add_test_abort(TwoStream_SEBAlbedoAbortSunNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_albedo_sun_angle = true needs erf.radiation.seb_prognostic_enable"
+                 "erf.radiation.seb_albedo_sun_angle=true erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBAlbedoAbortNoWaterNote
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBAlbedo
+                 TwoStream_SEBAlbedo.i
+                 "the soil starts without water"
+                 "erf.radiation.seb_q_sfc_default=0.0 erf.radiation.seb_q_deep_default=0.0")
+  add_test_abort(TwoStream_SEBAlbedoAbortSunOnSlope
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "seb_albedo_sun_angle = true cannot be used with erf.slope_rad"
+                 "erf.slope_rad=true erf.radiation.seb_albedo_sun_angle=true erf.radiation.surface_albedo_sw_diffuse=-1.0")
+
+  # Each start-up check of erf.radiation.seb_moisture_c1_from_soil and
+  # erf.radiation.seb_leaf_area_index_follows_date stops the run with its own message.
+  set(_c1 erf.radiation.seb_moisture_c1_from_soil=true)
+  add_test_abort(TwoStream_SEBSoilC1AbortNeedsPrognostic
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_moisture_c1_from_soil = true needs erf.radiation.seb_prognostic_enable"
+                 "${_c1} erf.radiation.seb_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBSoilC1AbortNeedsSoilType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_moisture_c1_from_soil = true needs erf.radiation.seb_soil_type"
+                 "${_c1}")
+  add_test_abort(TwoStream_SEBSoilC1AbortNoTexture
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_soil_type = 5 has no texture in Noilhan and Planton"
+                 "erf.radiation.seb_soil_type=5")
+  add_test_abort(TwoStream_SEBSoilC1AbortSoilIce
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_moisture_c1_from_soil = true cannot be used with erf.radiation.seb_soil_freezing_enable"
+                 "erf.radiation.seb_soil_freezing_enable=true")
+  set(_topo "erf.topo_shading=true erf.slope_rad=true")
+  add_test_abort(TwoStream_SEBTerrainShadingAbortBuildings
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "erf.if_building_shading = true cannot be used with the force-restore ground"
+                 "${_topo} erf.if_building_shading=true")
+  add_test_abort(TwoStream_SEBTerrainShadingAbortNoRadiationFluxes
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "needs erf.radiation.seb_use_radiation_fluxes = true"
+                 "${_topo} erf.radiation.seb_use_radiation_fluxes=false")
+  add_test_abort(TwoStream_SEBTerrainShadingAbortNoShortwave
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "needs erf.radiation.sw_enabled = true"
+                 "${_topo} erf.radiation.sw_enabled=false")
+  # A nest on the ground that stops below the domain top (in_box_hi has a z bound) takes
+  # its parent's radiation: refused when the level is made, before the first step. No
+  # PBL scheme: it needs refinement boxes that span the column.
+  add_test_abort(TwoStream_SEBTerrainShadingAbortShallowNest
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBTerrainShading
+                 TwoStream_SEBTerrainShading.i
+                 "level 1 is refused when it is made"
+                 "${_topo} erf.pbl_type=None amr.max_level=1 amr.ref_ratio_vect=2 2 1 amr.n_error_buf=0 erf.refinement_indicators=patch erf.patch.max_level=1 erf.patch.in_box_lo=200.0 0.0 0.0 erf.patch.in_box_hi=600.0 200.0 200.0")
+  add_test_abort(TwoStream_SEBSoilC1AbortLandSurfaceModel
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSoilC1
+                 TwoStream_SEBSoilC1.i
+                 "seb_moisture_c1_from_soil acts on the two-stream"
+                 "erf.land_surface_model=SLM slm.nsoil=2 \"slm.soil_dz=0.1 0.4\" slm.sw0=0.6 slm.st0=300 slm.clay0=13 slm.sand0=17")
+  set(_lai erf.radiation.seb_leaf_area_index_follows_date=true)
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortGiven
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate
+                 TwoStream_SEBLeafAreaDate.i
+                 "do not give erf.radiation.seb_leaf_area_index as well"
+                 "erf.radiation.seb_leaf_area_index=2.0")
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortNeedsVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_leaf_area_index_follows_date = true needs erf.radiation.seb_vegetation_type"
+                 "${_lai}")
+  add_test_abort(TwoStream_SEBLeafAreaDateAbortNeedsDate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate
+                 TwoStream_SEBLeafAreaDate.i
+                 "seb_leaf_area_index_follows_date = true needs a valid start_datetime"
+                 "\"start_datetime=2026-13-01 00:00:00\"")
+
+  add_test_abort(TwoStream_SEBStomatalResistanceAbortValue
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate
+                 TwoStream_SEBLeafAreaDate.i
+                 "seb_stomatal_resistance must be jarvis or ball_berry, not 'medlyn'"
+                 "erf.radiation.seb_stomatal_resistance=medlyn")
+  add_test_abort(TwoStream_SEBStomatalResistanceAbortNeedsVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_stomatal_resistance is used only with erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_stomatal_resistance=ball_berry")
+
+  # The start-up checks of erf.radiation.seb_soil_under_canopy and seb_stem_area_index.
+  set(_leaf_deck ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBLeafAreaDate)
+  set(_fixed_lai "erf.radiation.seb_leaf_area_index_follows_date=false erf.radiation.seb_leaf_area_index=2.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortNeedsVegetation
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_soil_under_canopy = true needs erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_soil_under_canopy=true")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemUnused
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "seb_stem_area_index is used only with erf.radiation.seb_soil_under_canopy"
+                 "${_fixed_lai} erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemNegative
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "seb_stem_area_index must be >= 0"
+                 "${_fixed_lai} erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=-0.5")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortStemWithDate
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "erf.radiation.seb_stem_area_index as well"
+                 "erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBSoilUnderCanopyAbortNeedsDate
+                 ${_leaf_deck} TwoStream_SEBLeafAreaDate.i
+                 "erf.radiation.seb_stem_area_index, or a valid start_datetime"
+                 "${_fixed_lai} erf.radiation.seb_soil_under_canopy=true \"start_datetime=2026-13-01 00:00:00\"")
+
+  # Each start-up check of erf.radiation.seb_canopy_interception stops the run with its own
+  # message.
+  set(_canopy_deck ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBCanopyWater)
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityUnused
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 is used only with"
+                 "erf.radiation.seb_canopy_interception=false erf.radiation.seb_canopy_water_capacity_kg_m2=0.2")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialUnused
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 is used only with"
+                 "erf.radiation.seb_canopy_interception=false erf.radiation.seb_canopy_water_initial_kg_m2=0.1")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortNeedsVegetation
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_interception = true needs erf.radiation.seb_vegetation_type"
+                 "erf.radiation.seb_vegetation_type=0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortNeedsPrecipitation
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_interception = true needs erf.radiation.seb_precipitation_source"
+                 "erf.radiation.seb_precipitation_source=none erf.radiation.seb_deep_prognostic_enable=false")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortWithSnow
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "cannot be used with erf.radiation.seb_snow_enable"
+                 "erf.radiation.seb_snow_enable=true")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortWithSoilUnderCanopy
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "cannot be used with erf.radiation.seb_soil_under_canopy"
+                 "erf.radiation.seb_soil_under_canopy=true erf.radiation.seb_stem_area_index=1.0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityZero
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=0.0")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityLarge
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=2.5")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortCapacityJustAbove
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_capacity_kg_m2 must be in .0, 2.; got"
+                 "erf.radiation.seb_canopy_water_capacity_kg_m2=2.0001")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialNotFinite
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 must be >= 0; got"
+                 "erf.radiation.seb_canopy_water_initial_kg_m2=inf")
+  add_test_abort(TwoStream_SEBCanopyWaterAbortInitialNegative
+                 ${_canopy_deck} TwoStream_SEBCanopyWater.i
+                 "seb_canopy_water_initial_kg_m2 must be >= 0"
+                 "erf.radiation.seb_canopy_water_initial_kg_m2=-0.1")
 
   # Each start-up check of the force-restore hydrology stops the run with its own message:
   # one step of the deck above per check, with the inputs that reach it.
@@ -4521,6 +5424,23 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  TwoStream_SEBSurfaceLayerFluxes.i
                  "seb_snow_enable needs erf.radiation.seb_precipitation_source"
                  "erf.radiation.seb_snow_enable=true")
+  # The snow's own vapor flux: given without the snow layer (even as false), and without
+  # the surface moisture of the balance or a soil category in the surface layer.
+  add_test_abort(TwoStream_SEBSnowAbortDirectSublimationUnused
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSurfaceLayerFluxes
+                 TwoStream_SEBSurfaceLayerFluxes.i
+                 "seb_snow_direct_sublimation is used only with"
+                 "erf.radiation.seb_snow_direct_sublimation=false")
+  add_test_abort(TwoStream_SEBSnowAbortDirectSublimationNeedsMoisture
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_direct_sublimation = true needs erf.radiation.seb_surface_layer_uses_moisture"
+                 "erf.radiation.seb_snow_direct_sublimation=true")
+  add_test_abort(TwoStream_SEBSnowAbortDirectSublimationNeedsSoilType
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
+                 TwoStream_SEBSnow.i
+                 "seb_snow_direct_sublimation = true needs erf.radiation.seb_soil_type"
+                 "erf.radiation.seb_snow_direct_sublimation=true erf.radiation.seb_surface_layer_uses_skin=true erf.radiation.seb_surface_layer_uses_moisture=true")
   add_test_abort(TwoStream_SEBSnowAbortNeedsRadiationFluxes
                  ${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_SEBSnow
                  TwoStream_SEBSnow.i
@@ -4715,7 +5635,7 @@ add_test_plotfile_header(Plotfile3D_TwoStreamHeatingSelection "" "erf_exec" "plt
 # The two-stream radiation tests stay registered but do not run: DISABLED keeps
 # them listed by ctest (reported as "Not Run (Disabled)") without executing them.
 # Remove this block to re-enable them. TwoStream_SEBSoilMoisture is not on the list:
-# its eight legs of 10 steps on a 4 x 4 x 16 grid take about a minute in Debug.
+# its twelve legs of 1 to 20 steps on a 4 x 4 x 16 grid take about a minute in Debug.
 foreach(_two_stream_test IN ITEMS
     TwoStream_ColumnHeating
     TwoStream_ColumnHeating_Terrain
@@ -4923,6 +5843,16 @@ add_test_conservation(Conservation_ScalarDiffusion_Ratio221  ScalarDiffusion_Ref
     OPTIONS "'amr.ref_ratio_vect=2 2 1'")
 add_test_conservation(Conservation_ScalarDiffusion_Anelastic ScalarDiffusion_Reflux "RHO SCALAR"
     OPTIONS "erf.compressibility_type=Anelastic erf.timestepping_type=MidPoint")
+# Three levels, the third inside the second: the flux register of the level 1/2 interface is reset
+# at the start of each level 1 step, so the pair must be synchronized at the end of each level 1
+# step (ERF::synchronize_with_finer), not once at the end of the level 0 step.  Synchronized once
+# per level 0 step, the composite (rho scalar) changes by 2e-7 relative.  The anelastic case halves
+# the step: with subcycling, D dt / dx^2 is 0.2 on level 2, above the MidPoint (RK2) limit of 1/6.
+set(_three_lev_options "amr.max_level=2 'amr.ref_ratio_vect=2 2 2 2 2 2' 'erf.refinement_indicators=box1 box2' erf.box2.max_level=2 'erf.box2.in_box_lo=0.375 0.375 0.0' 'erf.box2.in_box_hi=0.625 0.625 0.25'")
+add_test_conservation(Conservation_ScalarDiffusion_ThreeLevels ScalarDiffusion_Reflux "RHO SCALAR"
+    OPTIONS "${_three_lev_options}")
+add_test_conservation(Conservation_ScalarDiffusion_ThreeLevels_Anelastic ScalarDiffusion_Reflux "RHO SCALAR"
+    OPTIONS "${_three_lev_options} erf.compressibility_type=Anelastic erf.timestepping_type=MidPoint erf.fixed_dt=2.5e-5")
 add_test_conservation(Conservation_ScalarDiffusion_AnelasticRK2 ScalarDiffusion_Reflux "RHO SCALAR"
     OPTIONS "erf.compressibility_type=Anelastic erf.timestepping_type=RK2")
 add_test_conservation(Conservation_ScalarAdvection_AnelasticRK2 ScalarDiffusion_Reflux "RHO SCALAR"
@@ -4956,6 +5886,23 @@ add_test_conservation(Conservation_ThetaAdvection_AnelasticRK2 ScalarDiffusion_R
 # ground under a uniform wind would conserve it either way
 add_test_conservation(Conservation_Mass_Hill ScalarDiffusion_Reflux "MASS"
     OPTIONS "erf.terrain_type=StaticFittedMesh prob.custom_terrain_type=WoA prob.dir=2 prob.hmax=0.25 prob.L=0.15 prob.U_0=10 prob.V_0=5")
+# On a flat mesh under two-way coupling the fine level advances the momentum on its x- and y-
+# coarse/fine faces itself, and rho and (rho theta) are refluxed (ERF_CFFineMomentum.cpp).  Three
+# levels, the third inside the second, with a uniform wind and a theta perturbation that sends
+# sound through every coarse/fine face: the composite (rho theta) is conserved to round-off, which
+# takes each pair of levels synchronized at the end of each step of its coarse level
+# (ERF::synchronize_with_finer).  Under one-way coupling it changes by 4e-8 relative.  (The
+# composite mass of this deck does not change measurably even under one-way coupling.)
+set(_cf_fine_mom_options "amr.max_level=2 'amr.ref_ratio_vect=2 2 2 2 2 2' 'erf.refinement_indicators=box1 box2' erf.box2.max_level=2 'erf.box2.in_box_lo=0.375 0.375 0.0' 'erf.box2.in_box_hi=0.625 0.625 0.25' erf.molec_diff_type=None prob.U_0=10 prob.V_0=5 prob.theta_pert_amp=10")
+add_test_conservation(Conservation_RHOTHETA_ThreeLevels_FineOwnedCF ScalarDiffusion_Reflux "RHO THETA"
+    OPTIONS "${_cf_fine_mom_options}")
+
+# Vertically stretched mesh with periodic z (geometry.is_periodic = 1 1 1): scalar and theta
+# diffusive fluxes across the z = 0 <-> Lz seam must share the physical center-to-center spacing
+# (dz[0] + dz[nz-1]) / 2 so F_z(0) == F_z(nz) and the domain integrals of rho*scalar and rho*theta
+# are conserved to round-off under molecular + 3-D Smagorinsky diffusion.
+add_test_conservation(Conservation_ScalarDiffusion_StretchedPeriodicZ StretchedPeriodicZ_Conservation "RHO SCALAR")
+add_test_conservation(Conservation_ThetaDiffusion_StretchedPeriodicZ  StretchedPeriodicZ_Conservation "RHO THETA")
 add_test_0(PoiseuilleFlow_x                  "" "erf_exec" "plt00010")
 add_test_0(PoiseuilleFlow_y                  "" "erf_exec" "plt00010")
 add_test_0(InitSoundingIdeal_stationary      "" "erf_exec" "plt00010")
@@ -5402,6 +6349,23 @@ add_test_abort(RANS_InflowProfile_DirichletFileOverTerrain
                "xlo.dirichlet_file cannot be used where the terrain moves the face's levels"
                "xlo.dirichlet_file=inflow_levels_flat.txt erf.terrain_file_name=terrain_incline.txt")
 
+# Long-tail stable mixing of the closure (erf.rans_long_tail_length): the stable flat run
+# from a sounding with shear in the stratified layer, without (A) and with lambda = 30 m (B); Kmv and Khv are pinned to rho max(cmu sqrt(k) l, K_m)
+# and rho max(cmu' sqrt(k) l, K_h) cell by cell, K_m and K_h from the published ECMWF form with
+# the stored N^2 and S, which are compared with the plotted profiles; the mixing must be
+# active in B. The command runs through sh.
+if(NOT WIN32)
+    # Kmv and Khv are pinned to round-off: 1e-9 relative in double, 1e-5 in single precision
+    if(ERF_PRECISION STREQUAL "SINGLE")
+        set(_long_tail_rtol 1.0e-5)
+    else()
+        set(_long_tail_rtol 1.0e-9)
+    endif()
+    add_test_rans_pair(RANS_Stable_ABL_Flat_LongTail Stable_ABL_Flat inputs_stable 40 check_long_tail.py
+        RUNTIME_OPTIONS "erf.use_fft=false erf.input_sounding_file=input_sounding_shear erf.plot_vars_1=density x_velocity y_velocity theta Kmv Khv Lturb diss cmu cmu_prime walldist lt_N2 lt_shear"
+        OPTIONS_A "erf.rans_long_tail_length=0" OPTIONS_B "erf.rans_long_tail_length=30"
+        CHECK_OPTIONS "--lambda 30 --rtol ${_long_tail_rtol}")
+endif()
 if(ERF_ENABLE_FFT)
     # terrain-fitted mesh (FFT-preconditioned projection): wall distance against
     # the exact ridge distance, and the same deck flattened (prob.hmax = 1e-6)
@@ -6168,12 +7132,36 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       resolve_test_exe("" "erf_exec" TEST_EXE)
       set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
       set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBSEBTerrain.i amrex.call_addr2line=0 > ${_log} 2>&1")
-      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000 && grep -q 'from erf.buildings_file_name' ${_log}")
       add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
       set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
         WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
         LABELS "regression;ibseb;terrain;wrfinput"
         ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(TEST_NAME)
+
+      # The same physical mesh, with the text source removed from the inputs, exercises
+      # the optional building_heights variable and its AGL-to-z_phys roof mapping.
+      set(TEST_NAME WRFInput_IBBuildingsFromFile)
+      set(TEST_FILES_DIR WRFInput_IBSEBTerrain)
+      setup_test()
+      file(READ "${CURRENT_TEST_BINARY_DIR}/WRFInput_IBSEBTerrain.i" _ib_wrf_deck)
+      string(REPLACE "erf.buildings_file_name = \"building.txt\"\n" ""
+        _ib_wrf_deck "${_ib_wrf_deck}")
+      file(WRITE "${CURRENT_TEST_BINARY_DIR}/WRFInput_IBBuildingsFromFile.i" "${_ib_wrf_deck}")
+      file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSkinInit/make_wrfinput.py
+        DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBBuildingsFromFile.i amrex.call_addr2line=0 > ${_log} 2>&1")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000 && grep -q \"from this level's building_heights\" ${_log}")
+      add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;ibseb;terrain;wrfinput"
+        ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(_ib_wrf_deck)
       unset(TEST_NAME)
       unset(TEST_FILES_DIR)
     endif()
@@ -6991,6 +7979,11 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 --snow 30.0")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Snow_NoALBBCK "--no-albbck" "${_maps_snow}" stops
         "@PY@ log @LOG@ 'erf.radiation.seb_snow_enable = true: the initial file gave level 0 no usable ALBBCK, the snow-free albedo the snow albedo is blended onto'")
+    # The sun's height acts on a snow-free albedo too. The deck's surface_albedo_sw = 0.75 is
+    # above the 1/2.14 = 0.467 that seb_albedo_sun_angle allows, a stop at start-up that would
+    # come first, so the test lowers it.
+    add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_SunAngle_NoALBBCK "--no-albbck" "erf.radiation.seb_albedo_sun_angle=true erf.radiation.surface_albedo_sw=0.4" stops
+        "@PY@ log @LOG@ 'erf.radiation.seb_albedo_sun_angle = true: the initial file gave level 0 no usable ALBBCK'")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_DiffuseAlbedo "" "erf.radiation.surface_albedo_sw_diffuse=0.2" stops
         "@PY@ log @LOG@ 'erf.radiation.surface_albedo_sw_diffuse cannot be given with ${_maps_alb} = true'")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_NoFile "" "erf.init_type=Uniform" stops
@@ -7001,11 +7994,21 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
         "@PY@ log @LOG@ '${_maps_alb} = true needs erf.radiation.seb_prognostic_enable = true'")
     add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_EmissivityNotPrognostic "" "${_maps_alb}=false erf.radiation.seb_prognostic_enable=false" stops
         "@PY@ log @LOG@ '${_maps_eps} = true needs erf.radiation.seb_prognostic_enable = true'")
+    add_test(NAME WRFInput_SEBSurfaceMaps_LayoutChecker COMMAND ${ERF_TEST_PYTHON}
+             ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSurfaceMaps/check_maps.py layout-self-test)
+    set_tests_properties(WRFInput_SEBSurfaceMaps_LayoutChecker PROPERTIES LABELS "regression;wrfinput")
     if(ERF_ENABLE_MPI)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_MPI "" "" runs
           "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ file plt2d00001 && @PY@ fluxes plt2d00001" 4)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_MPI "--nest" "${_maps_nest} amr.max_grid_size=4" runs
           "@PY@ nested plt2d00000 --log @LOG@ --count 96 --count 64 && @PY@ nested plt2d00001" 3)
+      # A contiguous WRFInput nest that max_grid_size does not chop must still be
+      # chopped until every rank has a box (#5698); the exact-footprint path used
+      # to leave it one box. erf.v prints the BoxArray.
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_RankAware_MPI "--nest" "${_maps_nest} erf.v=1" runs
+          "@PY@ nested plt2d00000 --min-boxes 3 --log @LOG@ --count 96 --count 64 && @PY@ layout @LOG@ 1 3" 3)
+      add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Nested_RankAware4_MPI "--nest" "${_maps_nest} erf.v=1" runs
+          "@PY@ nested plt2d00000 --min-boxes 4 --log @LOG@ --count 96 --count 64 && @PY@ layout @LOG@ 1 4" 4)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Regrid_MPI "" "${_maps_regrid} amr.max_grid_size=4" runs
           "@PY@ file plt2d00000 --log @LOG@ --count 96 && @PY@ tagged plt2d00002 && @PY@ tagged plt2d00003" 3)
       add_test_wrfinput_seb_maps(WRFInput_SEBSurfaceMaps_Restart_MPI "" "" restart "${_maps_restart}" 3)
@@ -7205,8 +8208,130 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
       add_test_wrfinput_seb_types(WRFInput_SEBTypeMaps_RoughnessRegrid_MPI "" "${_rough} ${_types_regrid} amr.max_grid_size=4" runs
           "@PY@ roughness plt2d00002 --level1 tagged --water ${_rough_z0} && @PY@ roughness plt2d00003 --level1 tagged --water ${_rough_z0}" 3)
     endif()
+
+    # Two disjoint sibling WRF nests on AMR level 1 with WRFInput initialization,
+    # terrain-fitted coordinates, and Noah-MP land-surface model: verifies cold start
+    # (terrain_reconstruction = exact and average), multi-box/multi-rank per-nest NetCDF
+    # land & restart I/O, restart parity (fcompare + Noah-MP checkpoint comparison),
+    # and fail-closed abort when a sibling nest restart file is missing.
+    if(ERF_ENABLE_NOAHMP)
+      set(TEST_NAME WRF_SiblingNests_NoahMP)
+      setup_test()
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DGENERATOR=${CURRENT_TEST_BINARY_DIR}/make_wrfinputs.py"
+        "-DCHECKER=${CURRENT_TEST_BINARY_DIR}/check_sibling_nests.py"
+        "-DREADER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFSiblingNestsNoahMP.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;wrfinput;noahmp"
+        ATTACHED_FILES_ON_FAIL "${CURRENT_TEST_BINARY_DIR}/cold/simulation.log;${CURRENT_TEST_BINARY_DIR}/cold/checker.log;${CURRENT_TEST_BINARY_DIR}/restart/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart/fcompare.log;${CURRENT_TEST_BINARY_DIR}/restart/checker.log;${CURRENT_TEST_BINARY_DIR}/restart_reordered/simulation.log;${CURRENT_TEST_BINARY_DIR}/restart_reordered/checker.log;${CURRENT_TEST_BINARY_DIR}/restart_4ranks/simulation.log;${CURRENT_TEST_BINARY_DIR}/avg_faces/simulation.log;${CURRENT_TEST_BINARY_DIR}/partial_chk/simulation.log;${CURRENT_TEST_BINARY_DIR}/missing_all_lev1/simulation.log;${CURRENT_TEST_BINARY_DIR}/legacy_no_manifest/simulation.log")
+      unset(TEST_NAME)
+
+      # Multilevel WRF nesting + Noah-MP edge cases: touching/overlapping rejection,
+      # 3-level vertical refinement (2->2, 2->1, 1->2, 1->1, cropped, bad nz),
+      # multi-parent GRID_ID/PARENT_ID resolution + sibling reordering, narrow
+      # 1-parent-cell gap, delayed coincident/staggered starts, and wrflowinp limit.
+      set(TEST_NAME WRF_MultilevelNesting_EdgeCases)
+      setup_test()
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DBASE_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRF_SiblingNests_NoahMP/WRF_SiblingNests_NoahMP.i"
+        "-DNAMELIST=${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRF_SiblingNests_NoahMP/namelist.erf"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DGENERATOR=${CURRENT_TEST_BINARY_DIR}/make_edge_fixtures.py"
+        "-DCHECKER=${CURRENT_TEST_BINARY_DIR}/check_edge_cases.py"
+        "-DREADER_DIR=${PROJECT_SOURCE_DIR}/Exec/Tools"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWRFMultilevelEdgeCases.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 900
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;wrfinput;noahmp")
+      unset(TEST_NAME)
+
+      # Enabled regression for idealized Noah-MP restart parity on both full-size
+      # and cropped level-1 refinement patches (active patch smaller than setup file).
+      set(TEST_NAME NoahMP_IdealizedCroppedRestart)
+      set(CURRENT_TEST_BINARY_DIR "${CMAKE_BINARY_DIR}/Tests/test_files/${TEST_NAME}")
+      file(MAKE_DIRECTORY "${CURRENT_TEST_BINARY_DIR}")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_NoahMPLevels/TwoStream_NoahMPLevels.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_NOAHMP_LEVELS_CHECKER}"
+        "-DONLY_RESTART_PARITY=ON"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunTwoStreamNoahMPLevels.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;noahmp")
+      unset(TEST_NAME)
+
+      # The same deck on one rank, which then owns all four ground blocks of each level, on 1
+      # and on 4 host threads (erf.noahmp_host_threads): identical plotfiles.
+      set(TEST_NAME NoahMP_HostThreads)
+      set(CURRENT_TEST_BINARY_DIR "${CMAKE_BINARY_DIR}/Tests/test_files/${TEST_NAME}")
+      file(MAKE_DIRECTORY "${CURRENT_TEST_BINARY_DIR}")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      add_test(NAME ${TEST_NAME} COMMAND "${CMAKE_COMMAND}"
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=1"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/test_files/TwoStream_NoahMPLevels/TwoStream_NoahMPLevels.i"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DLAND_DIR=${PROJECT_SOURCE_DIR}/Exec/RegTests/NoahMP_Ideal"
+        "-DFEXTRACT=${FEXTRACT_EXE}"
+        "-DFCOMPARE=${FCOMPARE_EXE}"
+        "-DPYTHON_EXE=${ERF_TEST_PYTHON}"
+        "-DCHECKER=${TWO_STREAM_NOAHMP_LEVELS_CHECKER}"
+        "-DONLY_HOST_THREADS=ON"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunTwoStreamNoahMPLevels.cmake")
+      set_tests_properties(${TEST_NAME} PROPERTIES
+        TIMEOUT 600
+        PROCESSORS 4
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}"
+        LABELS "regression;noahmp")
+      unset(TEST_NAME)
+    endif()
   else()
-    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, and WRFInput_SEBTypeMaps: Python netCDF4 and numpy are required")
+    message(STATUS "Skipping WRFInput_CroppedParent, WRFInput_DelayedNest, WRFInput_LegacySurfaceTemperature, WRFInput_SurfaceFields, WRFInput_SEBSkinInit, WRFInput_SEBSoilInit, WRFInput_SEBSurfaceMaps, WRFInput_SEBTypeMaps, WRF_SiblingNests_NoahMP, NoahMP_HostThreads, and WRF_MultilevelNesting_EdgeCases: Python netCDF4 and numpy are required")
   endif()
 endif()
 
@@ -7254,6 +8379,40 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND FCOMPARE_EXE AND NOT WIN32)
 endif()
 
 #=============================================================================
+# SLM's initial land state from met_em files is the one real.exe would make (issue #5514):
+# Tests/test_files/Metgrid_SLM_RealParity holds a 32 x 32 window of a GFS met_em pair, with a
+# coastline, a lake, soil categories real.exe changes and soil data on a different terrain,
+# and real.exe's (WRF v4.7.1) land fields over the same window (make_test_files.py). The deck
+# only initializes; check_metgrid_slm_real_parity.py compares SLM's soil and surface
+# temperatures, land use, soil type, LAI and soil moisture, and ERF's land mask, with
+# real.exe's, to its single precision.
+#=============================================================================
+if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON AND NOT WIN32)
+  execute_process(COMMAND "${ERF_TEST_PYTHON}" -c "import netCDF4, numpy"
+                  RESULT_VARIABLE _metgrid_slm_python_status
+                  OUTPUT_QUIET ERROR_QUIET)
+  if(_metgrid_slm_python_status EQUAL 0)
+    set(TEST_NAME Metgrid_SLM_RealParity)
+    set(TEST_FILES_DIR Metgrid_SLM_RealParity)
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+    set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+    set(_run "${MPI_COMMANDS} ${TEST_EXE} ${TEST_NAME}.i slm.parameter_file=${CMAKE_CURRENT_SOURCE_DIR}/test_files/SLM_AWAKEN/NoahmpTable.TBL amrex.call_addr2line=0")
+    set(_check "${ERF_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_metgrid_slm_real_parity.py plt_lsm_00000 plt2d00000 real_land_reference.nc")
+    # Remove the plotfiles of an earlier pass, so the check cannot pass on old files
+    add_test(NAME ${TEST_NAME} COMMAND sh -c
+        "rm -rf plt00000 plt2d00000 plt_lsm_00000 plt_lsm_2D_00000 && ( ${_run} > ${_log} 2>&1 || ( tail -n 40 ${_log} && false ) ) && ${_check}")
+    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;metgrid;netcdf;slm"
+        ATTACHED_FILES_ON_FAIL "${_log}")
+    unset(TEST_FILES_DIR)
+  else()
+    message(STATUS "Skipping Metgrid_SLM_RealParity: Python netCDF4 and numpy are required")
+  endif()
+endif()
+
+#=============================================================================
 # A constant sea roughness (erf.most.roughness_type_sea = constant,
 # Tests/test_files/MOST_ConstantSeaRoughness): the deck runs all-water (erf.is_land = 0)
 # and again over land (erf.is_land = 1) with the same options. A water column keeps
@@ -7294,6 +8453,49 @@ if(ERF_TEST_PYTHON)
         "erf.most.roughness_type_sea=charnock erf.most.surf_temp_flux=0.1" sea_only)
 else()
     message(STATUS "Skipping MOST_ConstantSeaRoughness: Python 3 is required")
+endif()
+
+#=============================================================================
+# A roughness file on a 2 m grid far from the origin (Tests/test_files/MOST_RoughnessFile):
+# every column must take its own z0 with coordinates written in full, rounded to a
+# centimeter, in single precision, and listed in another order. A file that lacks a grid
+# point, or holds a value or a line that cannot be used, must stop the run with a message
+# that names it, instead of leaving z0 = 0 in a column.
+#=============================================================================
+if(ERF_TEST_PYTHON)
+    # EXPECT_STOP: the message the run must stop with; empty for a run that must finish
+    function(add_test_most_roughness_file TEST_NAME WRITE_OPTIONS EXPECT_STOP)
+      set(TEST_FILES_DIR MOST_RoughnessFile)
+      setup_test()
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      if(DEFINED ERF_TEST_EXE AND NOT "${ERF_TEST_EXE}" STREQUAL "")
+        resolve_test_exe("" "${ERF_TEST_EXE}" TEST_EXE)
+      else()
+        resolve_test_exe("" "erf_exec" TEST_EXE)
+      endif()
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_py "${ERF_TEST_PYTHON} roughness_file.py")
+      set(_run "${MPI_COMMANDS} ${TEST_EXE} MOST_RoughnessFile.i amrex.call_addr2line=0 > ${_log} 2>&1")
+      if(EXPECT_STOP)
+        set(_check "! ${_run} && grep '${EXPECT_STOP}' ${_log}")
+      else()
+        set(_check "( ${_run} || ( tail -n 40 ${_log} && false ) ) && ${_py} check plt2d00000 && ${_py} check plt2d00001")
+      endif()
+      add_test(${TEST_NAME} sh -c "rm -rf plt2d* && ${_py} write roughness.txt ${WRITE_OPTIONS} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS ${NP}
+          WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+          LABELS "regression" ATTACHED_FILES_ON_FAIL "${_log}")
+    endfunction(add_test_most_roughness_file)
+    add_test_most_roughness_file(MOST_RoughnessFile_FullDigits "" "")
+    add_test_most_roughness_file(MOST_RoughnessFile_Rounded "--digits 2" "")
+    add_test_most_roughness_file(MOST_RoughnessFile_SinglePrecision "--single" "")
+    add_test_most_roughness_file(MOST_RoughnessFile_Reversed "--digits 2 --reverse" "")
+    add_test_most_roughness_file(MOST_RoughnessFile_MissingPoint "--node x+0.8" "missing horizontal model coordinate")
+    add_test_most_roughness_file(MOST_RoughnessFile_Duplicate "--node x+2" "line 85: duplicate grid location")
+    add_test_most_roughness_file(MOST_RoughnessFile_ZeroValue "--node zero" "line 84: z0 must be finite and strictly positive")
+    add_test_most_roughness_file(MOST_RoughnessFile_BadLine "--node comment" "line 84: ")
+else()
+    message(STATUS "Skipping MOST_RoughnessFile: Python 3 is required")
 endif()
 
 #=============================================================================
@@ -7356,6 +8558,47 @@ add_test_abort(InputSounding_TimesNotIncreasing ${_snd_dir} InputSoundingFineLev
 add_test_abort(InputSounding_TimesEqual ${_snd_dir} InputSoundingFineLevels.i
                "erf.input_sounding_time must be strictly increasing"
                "'erf.input_sounding_file=input_sounding_sfc300 input_sounding_sfc303' 'erf.input_sounding_time=0 0'")
+
+#=============================================================================
+# Combined advective and diffusive scalar fluxes
+#=============================================================================
+# erf.combine_scalar_fluxes adds the two fluxes of a scalar at each face and takes one
+# divergence instead of two, so it changes the answer by roundoff only.  Each test runs a deck
+# with the option off and on and requires the scalars to agree to 1e-9 but not to be identical;
+# identical plotfiles would mean that the combined path did not run.  The diffusion under test
+# changes these scalars by far more than 1e-9.  A single-precision build cannot separate the two.
+if(ERF_PRECISION STREQUAL "DOUBLE")
+  # Moist bubble with rain on two levels coupled two-way, so that the combined flux also goes
+  # through the flux registers, for each form of the equations
+  set(_cf_bubble "max_step=10 erf.plot_int_1=10 erf.check_int=-1 'amr.n_cell=100 4 48' erf.moisture_model=Kessler erf.moistscal_horiz_adv_type=WENO3 erf.moistscal_vert_adv_type=WENO3 erf.dynamic_viscosity=33.33 erf.alpha_T=33.33 erf.alpha_C=33.33 amr.max_level=1 'amr.ref_ratio_vect=2 1 2' erf.coupling_type=TwoWay erf.refinement_indicators=box1 erf.box1.max_level=1 'erf.box1.in_box_lo=6000 0 0' 'erf.box1.in_box_hi=14000 400 5000' 'erf.plot_vars_1=density theta qv qc'")
+  add_test_option_parity(CombinedFluxes_Compressible_TwoLevel MoistBubble "plt00010"
+      COMMON_OPTIONS "${_cf_bubble}"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+  foreach(_cf_mode Anelastic PseudoIncompressible)
+    add_test_option_parity(CombinedFluxes_${_cf_mode}_TwoLevel MoistBubble "plt00010"
+        COMMON_OPTIONS "${_cf_bubble} erf.compressibility_type=${_cf_mode} erf.timestepping_type=RK2"
+        OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+        ON_OPTIONS "erf.combine_scalar_fluxes=true"
+        FCOMPARE_RTOL "1.0e-9")
+  endforeach()
+
+  # Open y boundaries, where the open-boundary operator replaces the advective tendency, with map
+  # factors that vary in x and y, a passive tracer and explicit vertical diffusion
+  add_test_option_parity(CombinedFluxes_OpenBC_MapFactor SuperCell_3D "plt00005"
+      COMMON_OPTIONS "max_step=5 erf.plot_int_1=5 'amr.n_cell=30 50 48' erf.test_mapfactor_amp=0.1 erf.vert_implicit_fac=0 'erf.plot_vars_1=density theta qv rhoadv_0'"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+
+  # Turbulent kinetic energy with the Deardorff eddy diffusivity above a surface layer
+  add_test_option_parity(CombinedFluxes_Deardorff_SurfaceLayer ABL_MOST "plt00010"
+      COMMON_OPTIONS "'amr.n_cell=32 32 32' prob.U_0_Pert_Mag=1.0 prob.V_0_Pert_Mag=1.0 prob.W_0_Pert_Mag=0.5 'erf.plot_vars_1=density theta rhoKE'"
+      OFF_OPTIONS "erf.combine_scalar_fluxes=false"
+      ON_OPTIONS "erf.combine_scalar_fluxes=true"
+      FCOMPARE_RTOL "1.0e-9")
+endif()
 
 #=============================================================================
 # Terrain: decomposition and station output over a hill
@@ -8314,6 +9557,47 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set_tests_properties(Structures_ExampleModel PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_dir}/straight.log;${_smx_dir}/momentum.txt;${_smx_dir}/restart.log")
+        # The composite momentum budget across coarse/fine faces, with the model on a level 1 of
+        # ratio 2 under two-way coupling, where the fine level advances the momentum on its x- and
+        # y- coarse/fine faces itself (ERF_CFFineMomentum.cpp): the composite integral of
+        # x_velocity at t = 4 s is F t / rho_0 = 200 m^4/s to 1e-6 relative, for a patch with
+        # faces normal to the force and for a cube (it is 1e-9).  That takes the fine faces to
+        # apply the pressure of the coarse cell outside them as the coarse level applied it in its
+        # substeps; interpolated to the fine substep times it is -1.3e-3 and -7.2e-4, and the
+        # coarse-owned faces without a momentum reflux gave +3e-3 and +1.1e-2.  A restart from the
+        # mid-run checkpoint reproduces the final plotfile exactly (cf_momentum_budget.sh)
+        set(_smx_mb_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_CFMomentumBudget)
+        file(MAKE_DIRECTORY ${_smx_mb_dir})
+        file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/cf_momentum_budget.sh
+             DESTINATION ${_smx_mb_dir})
+        add_test(NAME Structures_ExampleModel_CFMomentumBudget
+                 COMMAND sh cf_momentum_budget.sh "${_smx_mpi}" "${_smx_exe}" "${_smx_fvs}" "${FCOMPARE_EXE}" 1.0e-6
+                 WORKING_DIRECTORY ${_smx_mb_dir})
+        set_tests_properties(Structures_ExampleModel_CFMomentumBudget PROPERTIES
+            LABELS "regression;structures" TIMEOUT 1200 PROCESSORS 2
+            ATTACHED_FILES_ON_FAIL "${_smx_mb_dir}/normal/run.log;${_smx_mb_dir}/normal/restart.log;${_smx_mb_dir}/cube/run.log;${_smx_mb_dir}/cube/restart.log")
+        # The same budget with a level without acoustic substeps (dt = 0.025 s, 160 steps, for
+        # the acoustic CFL): on level 0, on level 1, and on both.  On its last RK stage the fine
+        # level applies the coarse pressure as the coarse level applied it -- the pressure of the
+        # stage state of a coarse level without substeps, the mean of the coarse substeps' over
+        # the step of a fine level without them (cf_fine_momentum_gradp).  The budget is 1e-9;
+        # interpolating the coarse pressure in time gave -5.1e-5, +1.3e-4 and -6.6e-4
+        foreach(_ts "NoSubstepping_ImplicitSubstep" "ImplicitSubstep_NoSubstepping" "NoSubstepping_NoSubstepping")
+          string(REPLACE "_" ";" _ts_l "${_ts}")
+          list(GET _ts_l 0 _ts0)
+          list(GET _ts_l 1 _ts1)
+          set(_smx_ts_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_CFMomentumBudget_${_ts})
+          file(MAKE_DIRECTORY ${_smx_ts_dir})
+          file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/cf_momentum_budget.sh
+               DESTINATION ${_smx_ts_dir})
+          add_test(NAME Structures_ExampleModel_CFMomentumBudget_${_ts}
+                   COMMAND sh cf_momentum_budget.sh "${_smx_mpi}" "${_smx_exe}" "${_smx_fvs}" "${FCOMPARE_EXE}" 1.0e-6
+                           "erf.fixed_dt=0.025 'erf.timestepping_type=RK3_${_ts0} RK3_${_ts1}'" 160
+                   WORKING_DIRECTORY ${_smx_ts_dir})
+          set_tests_properties(Structures_ExampleModel_CFMomentumBudget_${_ts} PROPERTIES
+              LABELS "regression;structures" TIMEOUT 1800 PROCESSORS 2
+              ATTACHED_FILES_ON_FAIL "${_smx_ts_dir}/normal/run.log;${_smx_ts_dir}/normal/restart.log;${_smx_ts_dir}/cube/run.log;${_smx_ts_dir}/cube/restart.log")
+        endforeach()
         # The model's heat (StructureModel::add_heat_sources): structure.example.heat = 1e6 kg K/s of
         # rho theta. In the closed box (periodic sides, slip walls, no diffusion) the integral of rho
         # theta, which ERF prints with every digit each step (erf.sum_interval = 1, erf.v = 1), grows
@@ -8330,6 +9614,22 @@ if(ERF_ENABLE_MPI AND NOT WIN32)   # the launchers below run through sh -c, as t
         set_tests_properties(Structures_ExampleModel_Heat PROPERTIES
             LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
             ATTACHED_FILES_ON_FAIL "${_smx_h_dir}/straight.log;${_smx_h_dir}/restart.log")
+      endif()
+      if(ERF_PRECISION STREQUAL "DOUBLE")   # no fcompare needed
+        # The radiation view (StructureStep::radiation): with the two-stream radiation and the sun
+        # fixed at 60 degrees the model must be handed 1361 x 0.5 = 680.5 W/m2 through the top of
+        # the model from its second step on, nothing on the first step of a run or of a restart,
+        # and nothing with erf.radiation_model = Simple or without radiation (radiation_view.sh).
+        # In double precision: the ground value is pinned to 1e-6 after 16 layers
+        set(_smx_rv_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_RadiationView)
+        file(MAKE_DIRECTORY ${_smx_rv_dir})
+        file(COPY ${_smx_src}/inputs_structure_example ${_smx_src}/radiation_view.sh DESTINATION ${_smx_rv_dir})
+        add_test(NAME Structures_ExampleModel_RadiationView
+                 COMMAND sh radiation_view.sh "${_smx_mpi}" "${_smx_exe}"
+                 WORKING_DIRECTORY ${_smx_rv_dir})
+        set_tests_properties(Structures_ExampleModel_RadiationView PROPERTIES
+            LABELS "regression;structures" TIMEOUT 600 PROCESSORS 2
+            ATTACHED_FILES_ON_FAIL "${_smx_rv_dir}/run.log;${_smx_rv_dir}/restart.log;${_smx_rv_dir}/simple.log;${_smx_rv_dir}/none.log;${_smx_rv_dir}/nosw.log")
       endif()
       set(_smx_fe_dir ${CMAKE_CURRENT_BINARY_DIR}/test_files/Structures_ExampleModel_FinerLevelElsewhere)
       file(MAKE_DIRECTORY ${_smx_fe_dir})
@@ -9535,6 +10835,179 @@ if(ERF_ENABLE_NETCDF AND NOT WIN32 AND ERF_TEST_PYTHON)
   else()
     message(STATUS "Skipping LineSampling_LatLon: Python netCDF4 and numpy are required")
   endif()
+endif()
+
+#=============================================================================
+# Triply periodic (geometry.is_periodic = 1 1 1) anelastic regression tests
+#=============================================================================
+# An optional ninth argument "compressible" skips the checker's divU check.
+function(add_test_triply_periodic_anelastic TEST_NAME SHIFT_X SHIFT_Y SHIFT_Z TOL COMMON_OPTIONS OPTIONS_A OPTIONS_B)
+    set(check_mode "")
+    if(ARGC GREATER 8)
+        set(check_mode "${ARGV8}")
+    endif()
+    set(TEST_FILES_DIR "TriplyPeriodicAnelastic")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    set(test_input "${CURRENT_TEST_BINARY_DIR}/TriplyPeriodicAnelastic.i")
+    set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
+    set(test_checker_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.checker.log")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${test_input}"
+        "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DOPTIONS_A=${OPTIONS_A}"
+        "-DOPTIONS_B=${OPTIONS_B}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DSIMULATION_LOG=${test_simulation_log}"
+        "-DCHECKER_LOG=${test_checker_log}"
+        "-DCHECKER=$<TARGET_FILE:erf_triply_periodic_anelastic_check>"
+        "-DPLOTFILE_A=${CURRENT_TEST_BINARY_DIR}/plt_a00010"
+        "-DPLOTFILE_B=${CURRENT_TEST_BINARY_DIR}/plt_b00010"
+        "-DSHIFT_X=${SHIFT_X}"
+        "-DSHIFT_Y=${SHIFT_Y}"
+        "-DSHIFT_Z=${SHIFT_Z}"
+        "-DTOL=${TOL}"
+        "-DCHECK_MODE=${check_mode}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunTriplyPeriodicAnelastic.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;anelastic"
+        ATTACHED_FILES_ON_FAIL "${test_simulation_log}.a;${test_simulation_log}.b;${test_checker_log}")
+endfunction(add_test_triply_periodic_anelastic)
+
+if(ERF_PRECISION STREQUAL "SINGLE")
+    set(_tp_anelastic_poisson "erf.poisson_reltol=1.0e-5 erf.poisson_abstol=1.0e-6")
+    set(_tp_anelastic_mlmg_tol "5.0e-4")
+    set(_tp_anelastic_fft_tol  "5.0e-5")
+else()
+    set(_tp_anelastic_poisson "erf.poisson_reltol=1.0e-11 erf.poisson_abstol=1.0e-13")
+    set(_tp_anelastic_mlmg_tol "1.0e-9")
+    set(_tp_anelastic_fft_tol  "1.0e-11")
+endif()
+
+# Shift geometry.prob_lo and prob_hi by (3, 5, 7) cells of dx = 2*pi/16 on an 8-box
+# (2x2x2) decomposition so vortex cores and shear layers cross both interior z-box seams
+# and the periodic z = prob_lo[2] <-> prob_hi[2] boundary.
+set(_tp_shifted_bounds "erf.plot_file_1=plt_b geometry.prob_lo=1.1780972450961725 1.9634954084936208 2.7488935718910691 geometry.prob_hi=7.4612825522757589 8.2466807156732073 9.0320788790706556")
+
+add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_MLMG
+    3 5 7 "${_tp_anelastic_mlmg_tol}"
+    "erf.use_fft=false ${_tp_anelastic_poisson}"
+    "erf.plot_file_1=plt_a"
+    "${_tp_shifted_bounds}")
+
+# The same shift for a fully compressible run without acoustic substeps, which the dycore also
+# treats as periodic in z.  When w on the bottom and top faces was held at its initial value, the
+# shifted run put that lid through a different part of the vortex and the two runs differed.
+# dt = 5e-4 s keeps the explicit acoustic Courant number near 0.45.
+add_test_triply_periodic_anelastic(CompressibleTriplyPeriodic_ShiftInvariance
+    3 5 7 "${_tp_anelastic_fft_tol}"
+    "erf.compressibility_type=FullyCompressible erf.timestepping_type=RK3_NoSubstepping erf.fixed_dt=5.0e-4"
+    "erf.plot_file_1=plt_a"
+    "${_tp_shifted_bounds}"
+    compressible)
+
+if(ERF_ENABLE_FFT)
+    add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_ShiftInvariance_FFT
+        3 5 7 "${_tp_anelastic_fft_tol}"
+        "erf.use_fft=true"
+        "erf.plot_file_1=plt_a"
+        "${_tp_shifted_bounds}")
+
+    add_test_triply_periodic_anelastic(AnelasticTriplyPeriodic_FFT_MLMG_Parity
+        0 0 0 "${_tp_anelastic_mlmg_tol}"
+        "${_tp_anelastic_poisson}"
+        "erf.plot_file_1=plt_a erf.use_fft=true"
+        "erf.plot_file_1=plt_b erf.use_fft=false")
+endif()
+
+#=============================================================================
+# Forced triply periodic anelastic HIT custom-forcing regression tests
+#=============================================================================
+function(add_test_hit_anelastic_forcing TEST_NAME DIV_TOL COMMON_OPTIONS)
+    set(oneValueArgs FINAL_STEP CHECK_MODE FORCED_OPTIONS UNFORCED_OPTIONS)
+    cmake_parse_arguments(HIT_TEST "" "${oneValueArgs}" "" ${ARGN})
+    if("${HIT_TEST_FINAL_STEP}" STREQUAL "")
+        set(HIT_TEST_FINAL_STEP "00005")
+    endif()
+
+    set(TEST_FILES_DIR "HITAnelasticForcing")
+    setup_test()
+    resolve_test_exe("" "erf_exec" TEST_EXE)
+
+    set(test_input "${CURRENT_TEST_BINARY_DIR}/HITAnelasticForcing.i")
+    set(test_simulation_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.simulation.log")
+    set(test_checker_log "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.checker.log")
+    add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND}
+        "-DMPIEXEC=${MPIEXEC_EXECUTABLE}"
+        "-DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}"
+        "-DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}"
+        "-DNRANKS=${NP}"
+        "-DTEST_EXE=${TEST_EXE}"
+        "-DCONFIG=$<CONFIG>"
+        "-DINPUT=${test_input}"
+        "-DCOMMON_OPTIONS=${COMMON_OPTIONS}"
+        "-DFORCED_OPTIONS=${HIT_TEST_FORCED_OPTIONS}"
+        "-DUNFORCED_OPTIONS=${HIT_TEST_UNFORCED_OPTIONS}"
+        "-DCHECK_MODE=${HIT_TEST_CHECK_MODE}"
+        "-DWORKING_DIRECTORY=${CURRENT_TEST_BINARY_DIR}"
+        "-DSIMULATION_LOG=${test_simulation_log}"
+        "-DCHECKER_LOG=${test_checker_log}"
+        "-DCHECKER=$<TARGET_FILE:erf_hit_anelastic_forcing_check>"
+        "-DPLOTFILE_INIT=${CURRENT_TEST_BINARY_DIR}/plt_forced00000"
+        "-DPLOTFILE_FORCED=${CURRENT_TEST_BINARY_DIR}/plt_forced${HIT_TEST_FINAL_STEP}"
+        "-DPLOTFILE_UNFORCED=${CURRENT_TEST_BINARY_DIR}/plt_unforced${HIT_TEST_FINAL_STEP}"
+        "-DDIV_TOL=${DIV_TOL}"
+        -P ${PROJECT_SOURCE_DIR}/Tests/RunHITAnelasticForcing.cmake)
+    set_tests_properties(${TEST_NAME}
+        PROPERTIES
+        TIMEOUT 600
+        PROCESSORS ${NP}
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;anelastic"
+        ATTACHED_FILES_ON_FAIL "${test_simulation_log}.forced;${test_simulation_log}.unforced;${test_checker_log}")
+endfunction(add_test_hit_anelastic_forcing)
+
+add_test_hit_anelastic_forcing(AnelasticHIT_CustomForcing
+    "${_tp_anelastic_mlmg_tol}" "${_tp_anelastic_poisson}")
+
+add_test_hit_anelastic_forcing(AnelasticHIT_StartupGainCap
+    "${_tp_anelastic_mlmg_tol}"
+    "${_tp_anelastic_poisson} prob.V_0=0.0 max_step=1 erf.plot_int_1=1"
+    FINAL_STEP "00001"
+    CHECK_MODE "gain_cap"
+    FORCED_OPTIONS "prob.max_force_gain=0.01"
+    UNFORCED_OPTIONS "prob.max_force_gain=0.05")
+
+add_test_hit_anelastic_forcing(AnelasticHIT_AMR_NestedPatch
+    "${_tp_anelastic_mlmg_tol}"
+    "${_tp_anelastic_poisson} amr.max_level=1 amr.ref_ratio=2 amr.blocking_factor=4 amr.subcycling_mode=Auto erf.coupling_type=TwoWay erf.refinement_indicators=patch1 \"erf.patch1.in_box_lo=1.5707963267948966 1.5707963267948966 1.5707963267948966\" \"erf.patch1.in_box_hi=4.7123889803846897 4.7123889803846897 4.7123889803846897\""
+    CHECK_MODE "amr")
+
+if(ERF_ENABLE_MPI AND NOT WIN32)
+    set(_hit_forcing_dir "${CMAKE_CURRENT_SOURCE_DIR}/test_files/HITAnelasticForcing")
+    add_test_abort(AnelasticHIT_RejectLegacyRhothetaHook
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "erf.add_custom_rhotheta_forcing is not used by hit_anelastic"
+        "erf.add_custom_rhotheta_forcing=true")
+    add_test_abort(AnelasticHIT_RejectLegacyMoistureHook
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "erf.add_custom_moisture_forcing is not used by hit_anelastic"
+        "erf.add_custom_moisture_forcing=true")
+    add_test_abort(AnelasticHIT_RejectSeamAMRPatch
+        "${_hit_forcing_dir}" HITAnelasticForcing.i
+        "refined patches may not touch or straddle a periodic domain boundary"
+        "max_step=1 amr.max_level=1 amr.ref_ratio=2 amr.blocking_factor=4 erf.refinement_indicators=seam 'erf.seam.in_box_lo=1.5707963267948966 1.5707963267948966 0.0' 'erf.seam.in_box_hi=4.7123889803846897 4.7123889803846897 1.5707963267948966'")
 endif()
 
 # Tiling and OpenMP threading invariance, bit for bit (ctest -L tiling)

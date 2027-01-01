@@ -9,6 +9,7 @@
 // from these neutral ones, so a kernel that ignored the flag fails the neutral comparison; the last
 // test pins the flag-on source as the stability-corrected law of before.
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -148,6 +149,18 @@ void run_buildings (Column& col, const SolverChoice& sc)
 
 constexpr Real rel_tol = Real(1.e-11);
 
+// The source is Cd_s / dz (rho target - rho theta) with target and theta near 300 K: the kernel and
+// neutral_source order their operations differently, a few roundings of rho theta ~ 360 each, so
+// the source carries an absolute error of about 4 eps (Cd_s / dz) rho 300 (9e-5 in float, 5e-5 of
+// the smallest source here; the flag changes the sources through psi of order 1, at
+// |zeta| = 0.2-0.8 here). In double this is 2e-13, below rel_tol times the smallest |source|
+// (0.5), so the double check is rel_tol.
+Real source_tol (Real expect)
+{
+    return std::max(rel_tol * std::abs(expect),
+                    Real(4.0) * std::numeric_limits<Real>::epsilon() * (Cd_s / dz_) * rho_ * Real(300.0));
+}
+
 } // namespace
 
 TEST(ImmersedScalarStability, TerrainHeatFluxIsTheLogLawWithTheFlagOff)
@@ -159,7 +172,7 @@ TEST(ImmersedScalarStability, TerrainHeatFluxIsTheLogLawWithTheFlagOff)
         run_terrain(on,  choice(true,  q, Real(1e-8)));
         const Real expect = neutral_source(theta_of(1, 1), theta_of(1, 2), roof_wind, dz_, q, Real(1e-8));
         EXPECT_NE(expect, Real(0.0));
-        EXPECT_NEAR(off.source_at(1, 1, 1), expect, rel_tol * std::abs(expect)) << "q = " << q;
+        EXPECT_NEAR(off.source_at(1, 1, 1), expect, source_tol(expect)) << "q = " << q;
         // the flag changes the source, so a kernel ignoring it fails the line above
         EXPECT_GT(std::abs(on.source_at(1, 1, 1) - expect), Real(1.e-6) * std::abs(expect)) << "q = " << q;
         // fluid and solid cells get no wall-law source either way
@@ -177,7 +190,7 @@ TEST(ImmersedScalarStability, TerrainObukhovLengthIsTheLogLawWithTheFlagOff)
         run_terrain(on,  choice(true,  Real(1e-8), L));
         const Real expect = neutral_source(theta_of(1, 1), theta_of(1, 2), roof_wind, dz_, Real(1e-8), L);
         EXPECT_NE(expect, Real(0.0));
-        EXPECT_NEAR(off.source_at(1, 1, 1), expect, rel_tol * std::abs(expect)) << "L = " << L;
+        EXPECT_NEAR(off.source_at(1, 1, 1), expect, source_tol(expect)) << "L = " << L;
         EXPECT_GT(std::abs(on.source_at(1, 1, 1) - expect), Real(1.e-6) * std::abs(expect)) << "L = " << L;
     }
 }
@@ -191,12 +204,12 @@ TEST(ImmersedScalarStability, BuildingRoofAndWallAreTheLogLawWithTheFlagOff)
         // roof cell (1, 1, 2): air above at k = 3, wind 3.6 m/s at 1.5 dz
         const Real roof = neutral_source(theta_of(1, 2), theta_of(1, 3), roof_wind, dz_, q, Real(1e-8));
         EXPECT_NE(roof, Real(0.0));
-        EXPECT_NEAR(off.source_at(1, 1, 2), roof, rel_tol * std::abs(roof)) << "roof, q = " << q;
+        EXPECT_NEAR(off.source_at(1, 1, 2), roof, source_tol(roof)) << "roof, q = " << q;
         EXPECT_GT(std::abs(on.source_at(1, 1, 2) - roof), Real(1.e-6) * std::abs(roof)) << "roof, q = " << q;
         // west wall cell (0, 1, 0): the cell away is i = -1, the tangential wind is v = 2 m/s
         const Real wall = neutral_source(theta_of(0, 0), theta_of(-1, 0), v_, dz_, q, Real(1e-8));
         EXPECT_NE(wall, Real(0.0));
-        EXPECT_NEAR(off.source_at(0, 1, 0), wall, rel_tol * std::abs(wall)) << "wall, q = " << q;
+        EXPECT_NEAR(off.source_at(0, 1, 0), wall, source_tol(wall)) << "wall, q = " << q;
         EXPECT_GT(std::abs(on.source_at(0, 1, 0) - wall), Real(1.e-6) * std::abs(wall)) << "wall, q = " << q;
         // a cell with no wall face (interior air) gets nothing
         EXPECT_EQ(off.source_at(3, 3, 4), Real(0.0));
@@ -228,7 +241,7 @@ TEST(ImmersedScalarStability, FlagOnIsTheStabilityCorrectedLaw)
     const Real target = theta_nb - thetastar / kappa * (lnfar - psi_h_nb) + thetastar / kappa * (lnnear - psi_h);
     const Real expect = Cd_s / dz_ * (rho_ * target - rho_ * theta);
     EXPECT_NE(psi_m, Real(0.0));
-    EXPECT_NEAR(on.source_at(1, 1, 1), expect, rel_tol * std::abs(expect));
+    EXPECT_NEAR(on.source_at(1, 1, 1), expect, source_tol(expect));
     // the heating flux makes the air unstable: psi_h > 0, so the target lies closer to the air above
     // than the log-law one
     EXPECT_LT(std::abs(target - theta_nb), std::abs(theta_nb - thetastar / kappa * std::log(Real(3.0)) - theta_nb));

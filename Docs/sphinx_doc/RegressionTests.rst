@@ -74,6 +74,10 @@ The following problems are currently tested in the CI:
 |                               |          | Outflow  |          | SlipWall   |       | uses zlevels                    |
 |                               |          | Outflow  |          | SlipWall   |       | detJ = 2 everywhere             |
 +-------------------------------+----------+----------+----------+------------+-------+---------------------------------+
+| SubstepVerlet_WoABubble       | 100 4 50 | SlipWall | Periodic | SlipWall   | None  | dry bubble over a WoA hill,     |
+|                               |          | SlipWall |          | SlipWall   |       | terrain_type = StaticFittedMesh |
+|                               |          |          |          |            |       | erf.substep_verlet = true       |
++-------------------------------+----------+----------+----------+------------+-------+---------------------------------+
 | EkmanSpiral                   | 4 4 400  | Periodic | Periodic | NoSlipWall | Geo   | +Coriolis                       |
 |                               |          |          |          | SlipWall   |       | +gravity                        |
 +-------------------------------+----------+----------+----------+------------+-------+---------------------------------+
@@ -638,6 +642,15 @@ above the bottom wall. ``RANS_Neutral_Hill_2D_Realizability`` runs the
 ridge twice, without and with the realizability cap of the closure
 (``erf.rans_realizability``), and pins the capped viscosity and diffusivity
 to their closed form cell by cell (``check_realizability.py``).
+``RANS_Stable_ABL_Flat_LongTail`` runs the stable flat case from
+``input_sounding_shear`` (a shear of 0.02 1/s above 100 m) twice, without
+and with the long-tail stable mixing of the closure
+(``erf.rans_long_tail_length = 30``), pins the viscosity and diffusivity to
+:math:`\rho \max(c_\mu k^{1/2} l, K_m)` and
+:math:`\rho \max(c_\mu' k^{1/2} l, K_h)` cell by cell with :math:`K_m` and
+:math:`K_h` written out from the published form, compares the stored
+:math:`N^2` and :math:`S` with the plotted profiles, and requires the mixing
+to be active (``check_long_tail.py``).
 ``RANS_Neutral_ABL_Flat_LogShear`` runs the neutral flat case for one step from a
 logarithmic wind profile with ``erf.rans_shear_stencil = central`` and with
 ``log_law``, and pins the shear of the closure to each stencil, to
@@ -968,6 +981,16 @@ station file exists yet, and requires the series of the run in one piece.
 Test Location: `Tests/test_files/StationSampling`_
 
 .. _`Tests/test_files/StationSampling`: https://github.com/erf-model/ERF/tree/development/Tests/test_files/StationSampling
+
+Combined scalar fluxes change the answer by roundoff only
+---------------------------------------------------------
+The ``CombinedFluxes_*`` tests (label ``option-parity``, no gold file) run a deck
+with ``erf.combine_scalar_fluxes`` off and on and require the scalars to agree to a
+relative tolerance of 1e-9 but not to be identical, since identical plotfiles would
+mean that the combined path did not run. They cover a moist bubble on two levels
+coupled two-way (compressible, anelastic and pseudo-incompressible), open lateral
+boundaries with map factors that vary in x and y, and turbulent kinetic energy with
+Deardorff above a surface layer. They are registered in double precision only.
 
 Station output does not change the answer
 -----------------------------------------

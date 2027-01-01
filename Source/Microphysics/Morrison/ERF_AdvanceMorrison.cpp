@@ -17,6 +17,7 @@
 #include "ERF_DataStruct.H"
 #include "ERF_NullMoist.H"
 #include "ERF_Morrison.H"
+#include "ERF_ActiveColumns.H"
 #include "ERF_MorrisonEffectiveRadius.H"
 #ifdef ERF_USE_MORR_FORT
 #include <ERF_Morrison_Fortran_Interface.H>
@@ -103,61 +104,29 @@ namespace MORRInd {
            dumfni,
            dumg,
            dumfng,
-           uni,
-           umi,
-           umr,
            fr,
            fi,
            fni,
            fg,
            fng,
-           rgvm,
-           faloutr,
-           falouti,
-           faloutni,
-           faltndr,
-           faltndi,
-           faltndni,
            dumqs,
            dumfns,
-           ums,
-           uns,
            fs,
            fns,
-           falouts,
-           faloutns,
-           faloutg,
-           faloutng,
-           faltnds,
-           faltndns,
-           unr,
-           faltndg,
-           faltndng,
            dumc,
            dumfnc,
-           unc,
-           umc,
-           ung,
-           umg,
            fc,
-           faloutc,
-           faloutnc,
-           faltndc,
-           faltndnc,
            fnc,
            dumfnr,
-           faloutnr,
-           faltndnr,
            fnr,
-           dlams,
-           dlamr,
-           dlami,
-           dlamc,
-           dlamg,
            xxls, // Latent heat of sublimation
            xxlv, // Latent heat of vaporization
            cpm, // Specific heat at constant pressure for moist air
            xlf, // Latent heat of freezing
+           sat_qvs,    // Set where the process rates are needed: water saturation mixing ratio,
+           sat_qvi,    //   ice saturation mixing ratio,
+           sat_qvqvs,  //   saturation ratio over water
+           sat_qvqvsi, //   and saturation ratio over ice
            NumInds
     };
 }
@@ -756,8 +725,9 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           if(run_morr_cpp) {
 
             // One FAB to rule them all
+            // It is not cleared here: the copy-in below zeroes the few components that a cell
+            // can read without having set them, and every other one is set before it is read.
             FArrayBox morr_fab(grown_box, MORRInd::NumInds, Arena_Used);
-            morr_fab.template setVal<RunOn::Device>(0);
             auto const& morr_arr = morr_fab.array();
 
           ////////////////////////////////////////////////////////////
@@ -765,6 +735,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
           // NOTE: Currently all Array4 values are copied to locals
           //       This means we're not updating or outputting anything
           ////////////////////////////////////////////////////////////
+          BL_PROFILE_VAR("Morrison::copy_in", prof_copy_in);
           ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
           {
             // Tendencies and mixing ratios
@@ -791,138 +762,64 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             morr_arr(i,j,k,MORRInd::qrcu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qrcuten_arr);              // RAIN FROM CUMULUS PARAMETERIZATION
             morr_arr(i,j,k,MORRInd::qscu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qscuten_arr);              // SNOW FROM CUMULUS PARAMETERIZATION
             morr_arr(i,j,k,MORRInd::qicu1d) = Real(0); //morr_arr(i,j,k,MORRInd::qicuten_arr);              // ICE FROM CUMULUS PARAMETERIZATION
+
+            // Tendencies: the processes add to these (nc3dten is zeroed in cell_setup below)
+            morr_arr(i,j,k,MORRInd::qc3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::qi3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::qni3dten) = Real(0);
+            morr_arr(i,j,k,MORRInd::qr3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::qg3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::ni3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::ns3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::nr3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::ng3dten)  = Real(0);
+            morr_arr(i,j,k,MORRInd::t3dten)   = Real(0);
+            morr_arr(i,j,k,MORRInd::qv3dten)  = Real(0);
+
+            // Size distribution parameters: set only where their species is present
+            // (lami is zeroed in cell_setup below)
+            morr_arr(i,j,k,MORRInd::lamc)   = Real(0);
+            morr_arr(i,j,k,MORRInd::lams)   = Real(0);
+            morr_arr(i,j,k,MORRInd::lamr)   = Real(0);
+            morr_arr(i,j,k,MORRInd::lamg)   = Real(0);
+            morr_arr(i,j,k,MORRInd::cdist1) = Real(0);
+            morr_arr(i,j,k,MORRInd::pgam)   = Real(0);
+            morr_arr(i,j,k,MORRInd::n0i)    = Real(0);
+            morr_arr(i,j,k,MORRInd::n0s)    = Real(0);
+            morr_arr(i,j,k,MORRInd::n0r)    = Real(0);
+            morr_arr(i,j,k,MORRInd::n0g)    = Real(0);
           });
 
-          ParallelFor( boxD, [=] AMREX_GPU_DEVICE (int i, int j, int )
+          BL_PROFILE_VAR_STOP(prof_copy_in);
+
+          // The scheme is written for one column at a time, but only sedimentation couples the
+          // levels. The process rates before it and the update after it treat each cell on its
+          // own, so they are launched over cells: on a GPU a column kernel does its levels one
+          // after another in a single thread.
+          const int iinum = m_inum;          // iinum: Integer control variable
+
+          // LTRUE: SWITCH = 0: NO HYDROMETEORS IN COLUMN, = 1: HYDROMETEORS IN COLUMN
+          IArrayBox ltrue_fab(boxD, 1, Arena_Used);
+          ltrue_fab.template setVal<RunOn::Device>(0);
+          auto const& ltrue_arr = ltrue_fab.array();
+
+          // Most cells have no cloud or precipitation and are subsaturated. They need only the setup
+          // below; the process rates are a very large kernel and are launched over the others.
+          IArrayBox active_fab(box, 1, Arena_Used);
+          auto const& active_arr = active_fab.array();
+
+          BL_PROFILE_VAR("Morrison::cell_setup", prof_setup);
+          ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
           {
-           int ltrue=0;                      // LTRUE: SWITCH = 0: NO HYDROMETEORS IN COLUMN, = 1: HYDROMETEORS IN COLUMN
-           int nstep;                        // NSTEP: Timestep counter
-           int iinum=m_inum;                      // iinum: Integer control variable
-
-           for (int k=klo; k<=khi; k++) {
-            // Microphysical processes
-            // Real nsubc;              // NSUBC: Loss of NC during evaporation
-            Real nsubi;              // NSUBI: Loss of NI during sublimation
-            Real nsubs;              // NSUBS: Loss of NS during sublimation
-            Real nsubr;              // NSUBR: Loss of NR during evaporation
-            Real prd;                // PRD: Deposition cloud ice
-            Real pre;                // PRE: Evaporation of rain
-            Real prds;               // PRDS: Deposition snow
-            Real nnuccc;             // NNUCCC: Change N due to contact freezing droplets
-            Real mnuccc;             // MNUCCC: Change Q due to contact freezing droplets
-            Real pra;                // PRA: Accretion droplets by rain
-            Real prc;                // PRC: Autoconversion droplets
-            Real pcc;                // PCC: Condensation/evaporation droplets
-            Real nnuccd;             // NNUCCD: Change N freezing aerosol (primary ice nucleation)
-            Real mnuccd;             // MNUCCD: Change Q freezing aerosol (primary ice nucleation)
-            Real mnuccr;             // MNUCCR: Change Q due to contact freezing rain
-            Real nnuccr;             // NNUCCR: Change N due to contact freezing rain
-            Real npra;               // NPRA: Change N due to droplet accretion by rain
-            Real nragg;              // NRAGG: Self-collection/breakup of rain
-            Real nsagg;              // NSAGG: Self-collection of snow
-            Real nprc;               // NPRC: Change NC autoconversion droplets
-            Real nprc1;              // NPRC1: Change NR autoconversion droplets
-            Real prai;               // PRAI: Change Q accretion cloud ice by snow
-            Real prci;               // PRCI: Change Q autoconversion cloud ice to snow
-            Real psacws;             // PSACWS: Change Q droplet accretion by snow
-            Real npsacws;            // NPSACWS: Change N droplet accretion by snow
-            Real psacwi;             // PSACWI: Change Q droplet accretion by cloud ice
-            Real npsacwi;            // NPSACWI: Change N droplet accretion by cloud ice
-            Real nprci;              // NPRCI: Change N autoconversion cloud ice by snow
-            Real nprai;              // NPRAI: Change N accretion cloud ice
-            Real nmults;             // NMULTS: Ice multiplication due to riming droplets by snow
-            Real nmultr;             // NMULTR: Ice multiplication due to riming rain by snow
-            Real qmults;             // QMULTS: Change Q due to ice multiplication droplets/snow
-            Real qmultr;             // QMULTR: Change Q due to ice multiplication rain/snow
-            Real pracs;              // PRACS: Change Q rain-snow collection
-            Real npracs;             // NPRACS: Change N rain-snow collection
-            // Real pccn;               // PCCN: Change Q droplet activation
-            Real psmlt;              // PSMLT: Change Q melting snow to rain
-            Real evpms;              // EVPMS: Change Q melting snow evaporating
-            Real nsmlts;             // NSMLTS: Change N melting snow
-            Real nsmltr;             // NSMLTR: Change N melting snow to rain
-            Real piacr;              // PIACR: Change QR, ice-rain collection
-            Real niacr;              // NIACR: Change N, ice-rain collection
-            Real praci;              // PRACI: Change QI, ice-rain collection
-            Real piacrs;             // PIACRS: Change QR, ice rain collision, added to snow
-            Real niacrs;             // NIACRS: Change N, ice rain collision, added to snow
-            Real pracis;             // PRACIS: Change QI, ice rain collision, added to snow
-            Real eprd;               // EPRD: Sublimation cloud ice
-            Real eprds;              // EPRDS: Sublimation snow
-
-            // Graupel processes
-            Real pracg;              // PRACG: Change in Q collection rain by graupel
-            Real psacwg;             // PSACWG: Change in Q collection droplets by graupel
-            Real pgsacw;             // PGSACW: Conversion Q to graupel due to collection droplets by snow
-            Real pgracs;             // PGRACS: Conversion Q to graupel due to collection rain by snow
-            Real prdg;               // PRDG: Deposition of graupel
-            Real eprdg;              // EPRDG: Sublimation of graupel
-            Real evpmg;              // EVPMG: Change Q melting of graupel and evaporation
-            Real pgmlt;              // PGMLT: Change Q melting of graupel
-            Real npracg;             // NPRACG: Change N collection rain by graupel
-            Real npsacwg;            // NPSACWG: Change N collection droplets by graupel
-            Real nscng;              // NSCNG: Change N conversion to graupel due to collection droplets by snow
-            Real ngracs;             // NGRACS: Change N conversion to graupel due to collection rain by snow
-            Real ngmltg;             // NGMLTG: Change N melting graupel
-            Real ngmltr;             // NGMLTR: Change N melting graupel to rain
-            Real nsubg;              // NSUBG: Change N sublimation/deposition of graupel
-            Real psacr;              // PSACR: Conversion due to collection of snow by rain
-            Real nmultg;             // NMULTG: Ice multiplication due to accretion droplets by graupel
-            Real nmultrg;            // NMULTRG: Ice multiplication due to accretion rain by graupel
-            Real qmultg;             // QMULTG: Change Q due to ice multiplication droplets/graupel
-            Real qmultrg;            // QMULTRG: Change Q due to ice multiplication rain/graupel
-
-            // Time-varying atmospheric parameters
-            Real kap;                // KAP: Thermal conductivity of air
             Real evs;                // EVS: Saturation vapor pressure
             Real eis;                // EIS: Ice saturation vapor pressure
             Real qvs;                // QVS: Saturation mixing ratio
             Real qvi;                // QVI: Ice saturation mixing ratio
             Real qvqvs;              // QVQVS: Saturation ratio
             Real qvqvsi;             // QVQVSI: Ice saturation ratio
-            Real dv;                 // DV: Diffusivity of water vapor in air
-            Real sc_schmidt;         // SC: Schmidt number
-            Real ab;                 // AB: Correction to condensation rate due to latent heating
-            Real abi;                // ABI: Correction to deposition rate due to latent heating
-
-            // Dummy variables
             Real dum;                // DUM: General dummy variable
-            Real dum1;               // DUM1: General dummy variable
-            Real dumt;               // DUMT: Dummy variable for temperature
-            Real dumqv;              // DUMQV: Dummy variable for water vapor
-            Real dumqss;             // DUMQSS: Dummy saturation mixing ratio
-            Real dums;               // DUMS: General dummy variable
-
-            // Prognostic supersaturation
-            Real dqsdt;              // DQSDT: Change of saturation mixing ratio with temperature
-            Real dqsidt;             // DQSIDT: Change in ice saturation mixing ratio with temperature
-
-            Real epsi;               // EPSI: 1/phase relaxation time (see M2005), ice
-            Real epss;               // EPSS: 1/phase relaxation time (see M2005), snow
-            Real epsr;               // EPSR: 1/phase relaxation time (see M2005), rain
-            Real epsg;               // EPSG: 1/phase relaxation time (see M2005), graupel
-            Real kc2;                // KC2: Total ice nucleation rate
             Real di0;                // DC0: Characteristic diameter for ice
             Real ds0;                // DS0: Characteristic diameter for snow
-            Real dg0;                // DG0: Characteristic diameter for graupel
-            Real dumqc;              // DUMQC: Dummy variable for cloud water mixing ratio
-            Real ratio;              // RATIO: General ratio variable
-            Real sum_dep;            // SUM_DEP: Sum of deposition/sublimation
-            Real fudgef;             // FUDGEF: Adjustment factor
-
-            // Real dum2;               // DUM2: General dummy variable
-            // Real dumqsi;             // DUMQSI: Dummy ice saturation mixing ratio
-            // Real dc0;                // DC0: Characteristic diameter for cloud droplets
-            // Real dumqr;              // DUMQR: Dummy variable for rain mixing ratio
-
-            // For WRF-CHEM
-            // Real c2prec;             // C2PREC: Cloud to precipitation conversion
-            // Real csed;               // CSED: Cloud sedimentation
-            // Real ised;               // ISED: Ice sedimentation
-            // Real ssed;               // SSED: Snow sedimentation
-            // Real gsed;               // GSED: Graupel sedimentation
-            // Real rsed;               // RSED: Rain sedimentation
-            // Real tqimelt;            // tqimelt: Melting of cloud ice (tendency)
 
             // NC3DTEN LOCAL ARRAY INITIALIZED
             morr_arr(i,j,k,MORRInd::nc3dten) = Real(0);
@@ -967,7 +864,6 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
             ds0 = three;       // Size distribution parameter for snow
             di0 = three;       // Size distribution parameter for cloud ice
-            dg0 = three;       // Size distribution parameter for graupel
 
             // ADD NUMBER CONCENTRATION DUE TO CUMULUS TENDENCY
             // ASSUME N0 ASSOCIATED WITH CUMULUS PARAM RAIN IS 10^7 M^-4
@@ -1077,14 +973,151 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
             // If there is no cloud/precip water, and if subsaturated, then skip microphysics for this level
             bool skipMicrophysics = false;
-            bool skipConcentrations = false;
             if (morr_arr(i,j,k,MORRInd::qc3d) < QSMALL && morr_arr(i,j,k,MORRInd::qi3d) < QSMALL && morr_arr(i,j,k,MORRInd::qni3d) < QSMALL && morr_arr(i,j,k,MORRInd::qr3d) < QSMALL && morr_arr(i,j,k,MORRInd::qg3d) < QSMALL) {
               if ((morr_arr(i,j,k,MORRInd::t3d) < Real(273.15) && qvqvsi < Real(0.999)) || (morr_arr(i,j,k,MORRInd::t3d) >= Real(273.15) && qvqvs < Real(0.999))) {
                 skipMicrophysics = true;//                goto label_200;
               }
             }
 
-            if(!skipMicrophysics) {
+            active_arr(i,j,k) = skipMicrophysics ? 0 : 1;
+            if (!skipMicrophysics) {
+              // Not recomputed later: temperature and vapor may have changed since
+              morr_arr(i,j,k,MORRInd::sat_qvs)    = qvs;
+              morr_arr(i,j,k,MORRInd::sat_qvi)    = qvi;
+              morr_arr(i,j,k,MORRInd::sat_qvqvs)  = qvqvs;
+              morr_arr(i,j,k,MORRInd::sat_qvqvsi) = qvqvsi;
+            }
+          });
+          BL_PROFILE_VAR_STOP(prof_setup);
+
+          BL_PROFILE_VAR("Morrison::process_rates", prof_rates);
+          ParallelForActiveCells( box,
+          [=] AMREX_GPU_DEVICE (int i, int j, int k) -> bool { return active_arr(i,j,k) != 0; },
+          [=] AMREX_GPU_DEVICE (int i, int j, int k)
+          {
+            // Microphysical processes
+            // Real nsubc;              // NSUBC: Loss of NC during evaporation
+            Real nsubi;              // NSUBI: Loss of NI during sublimation
+            Real nsubs;              // NSUBS: Loss of NS during sublimation
+            Real nsubr;              // NSUBR: Loss of NR during evaporation
+            Real prd;                // PRD: Deposition cloud ice
+            Real pre;                // PRE: Evaporation of rain
+            Real prds;               // PRDS: Deposition snow
+            Real nnuccc;             // NNUCCC: Change N due to contact freezing droplets
+            Real mnuccc;             // MNUCCC: Change Q due to contact freezing droplets
+            Real pra;                // PRA: Accretion droplets by rain
+            Real prc;                // PRC: Autoconversion droplets
+            Real pcc;                // PCC: Condensation/evaporation droplets
+            Real nnuccd;             // NNUCCD: Change N freezing aerosol (primary ice nucleation)
+            Real mnuccd;             // MNUCCD: Change Q freezing aerosol (primary ice nucleation)
+            Real mnuccr;             // MNUCCR: Change Q due to contact freezing rain
+            Real nnuccr;             // NNUCCR: Change N due to contact freezing rain
+            Real npra;               // NPRA: Change N due to droplet accretion by rain
+            Real nragg;              // NRAGG: Self-collection/breakup of rain
+            Real nsagg;              // NSAGG: Self-collection of snow
+            Real nprc;               // NPRC: Change NC autoconversion droplets
+            Real nprc1;              // NPRC1: Change NR autoconversion droplets
+            Real prai;               // PRAI: Change Q accretion cloud ice by snow
+            Real prci;               // PRCI: Change Q autoconversion cloud ice to snow
+            Real psacws;             // PSACWS: Change Q droplet accretion by snow
+            Real npsacws;            // NPSACWS: Change N droplet accretion by snow
+            Real psacwi;             // PSACWI: Change Q droplet accretion by cloud ice
+            Real npsacwi;            // NPSACWI: Change N droplet accretion by cloud ice
+            Real nprci;              // NPRCI: Change N autoconversion cloud ice by snow
+            Real nprai;              // NPRAI: Change N accretion cloud ice
+            Real nmults;             // NMULTS: Ice multiplication due to riming droplets by snow
+            Real nmultr;             // NMULTR: Ice multiplication due to riming rain by snow
+            Real qmults;             // QMULTS: Change Q due to ice multiplication droplets/snow
+            Real qmultr;             // QMULTR: Change Q due to ice multiplication rain/snow
+            Real pracs;              // PRACS: Change Q rain-snow collection
+            Real npracs;             // NPRACS: Change N rain-snow collection
+            // Real pccn;               // PCCN: Change Q droplet activation
+            Real psmlt;              // PSMLT: Change Q melting snow to rain
+            Real evpms;              // EVPMS: Change Q melting snow evaporating
+            Real nsmlts;             // NSMLTS: Change N melting snow
+            Real nsmltr;             // NSMLTR: Change N melting snow to rain
+            Real piacr;              // PIACR: Change QR, ice-rain collection
+            Real niacr;              // NIACR: Change N, ice-rain collection
+            Real praci;              // PRACI: Change QI, ice-rain collection
+            Real piacrs;             // PIACRS: Change QR, ice rain collision, added to snow
+            Real niacrs;             // NIACRS: Change N, ice rain collision, added to snow
+            Real pracis;             // PRACIS: Change QI, ice rain collision, added to snow
+            Real eprd;               // EPRD: Sublimation cloud ice
+            Real eprds;              // EPRDS: Sublimation snow
+
+            // Graupel processes
+            Real pracg;              // PRACG: Change in Q collection rain by graupel
+            Real psacwg;             // PSACWG: Change in Q collection droplets by graupel
+            Real pgsacw;             // PGSACW: Conversion Q to graupel due to collection droplets by snow
+            Real pgracs;             // PGRACS: Conversion Q to graupel due to collection rain by snow
+            Real prdg;               // PRDG: Deposition of graupel
+            Real eprdg;              // EPRDG: Sublimation of graupel
+            Real evpmg;              // EVPMG: Change Q melting of graupel and evaporation
+            Real pgmlt;              // PGMLT: Change Q melting of graupel
+            Real npracg;             // NPRACG: Change N collection rain by graupel
+            Real npsacwg;            // NPSACWG: Change N collection droplets by graupel
+            Real nscng;              // NSCNG: Change N conversion to graupel due to collection droplets by snow
+            Real ngracs;             // NGRACS: Change N conversion to graupel due to collection rain by snow
+            Real ngmltg;             // NGMLTG: Change N melting graupel
+            Real ngmltr;             // NGMLTR: Change N melting graupel to rain
+            Real nsubg;              // NSUBG: Change N sublimation/deposition of graupel
+            Real psacr;              // PSACR: Conversion due to collection of snow by rain
+            Real nmultg;             // NMULTG: Ice multiplication due to accretion droplets by graupel
+            Real nmultrg;            // NMULTRG: Ice multiplication due to accretion rain by graupel
+            Real qmultg;             // QMULTG: Change Q due to ice multiplication droplets/graupel
+            Real qmultrg;            // QMULTRG: Change Q due to ice multiplication rain/graupel
+
+            // Time-varying atmospheric parameters
+            Real kap;                // KAP: Thermal conductivity of air
+            const Real qvs = morr_arr(i,j,k,MORRInd::sat_qvs); // QVS: Saturation mixing ratio
+            const Real qvi = morr_arr(i,j,k,MORRInd::sat_qvi); // QVI: Ice saturation mixing ratio
+            const Real qvqvs = morr_arr(i,j,k,MORRInd::sat_qvqvs); // QVQVS: Saturation ratio
+            const Real qvqvsi = morr_arr(i,j,k,MORRInd::sat_qvqvsi); // QVQVSI: Ice saturation ratio
+            Real dv;                 // DV: Diffusivity of water vapor in air
+            Real sc_schmidt;         // SC: Schmidt number
+            Real ab;                 // AB: Correction to condensation rate due to latent heating
+            Real abi;                // ABI: Correction to deposition rate due to latent heating
+
+            // Dummy variables
+            Real dum;                // DUM: General dummy variable
+            Real dum1;               // DUM1: General dummy variable
+            Real dumt;               // DUMT: Dummy variable for temperature
+            Real dumqv;              // DUMQV: Dummy variable for water vapor
+            Real dumqss;             // DUMQSS: Dummy saturation mixing ratio
+            Real dums;               // DUMS: General dummy variable
+
+            // Prognostic supersaturation
+            Real dqsdt;              // DQSDT: Change of saturation mixing ratio with temperature
+            Real dqsidt;             // DQSIDT: Change in ice saturation mixing ratio with temperature
+
+            Real epsi;               // EPSI: 1/phase relaxation time (see M2005), ice
+            Real epss;               // EPSS: 1/phase relaxation time (see M2005), snow
+            Real epsr;               // EPSR: 1/phase relaxation time (see M2005), rain
+            Real epsg;               // EPSG: 1/phase relaxation time (see M2005), graupel
+            Real kc2;                // KC2: Total ice nucleation rate
+            const Real ds0 = three; // DS0: Characteristic diameter for snow
+            const Real dg0 = three; // DG0: Characteristic diameter for graupel
+            Real dumqc;              // DUMQC: Dummy variable for cloud water mixing ratio
+            Real ratio;              // RATIO: General ratio variable
+            Real sum_dep;            // SUM_DEP: Sum of deposition/sublimation
+            Real fudgef;             // FUDGEF: Adjustment factor
+
+            // Real dum2;               // DUM2: General dummy variable
+            // Real dumqsi;             // DUMQSI: Dummy ice saturation mixing ratio
+            // Real dc0;                // DC0: Characteristic diameter for cloud droplets
+            // Real dumqr;              // DUMQR: Dummy variable for rain mixing ratio
+
+            // For WRF-CHEM
+            // Real c2prec;             // C2PREC: Cloud to precipitation conversion
+            // Real csed;               // CSED: Cloud sedimentation
+            // Real ised;               // ISED: Ice sedimentation
+            // Real ssed;               // SSED: Snow sedimentation
+            // Real gsed;               // GSED: Graupel sedimentation
+            // Real rsed;               // RSED: Rain sedimentation
+            // Real tqimelt;            // tqimelt: Melting of cloud ice (tendency)
+
+            bool skipConcentrations = false;
+
 
             // Thermal conductivity for air
               kap = Real(1.414e3) * morr_arr(i,j,k,MORRInd::mu); // budget equation: calculate thermal conductivity
@@ -2591,12 +2624,17 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 morr_arr(i,j,k,MORRInd::ng3dten) = morr_arr(i,j,k,MORRInd::ng3dten) + nsubg;
                 morr_arr(i,j,k,MORRInd::nr3dten) = morr_arr(i,j,k,MORRInd::nr3dten) + nsubr;
             }
-            ltrue = 1;
-            }
+            // Cells of one column set this from different threads
+            Gpu::Atomic::LogicalOr(ltrue_arr.ptr(i,j,0), 1);
             //            label_200:
-            } // k
+          });
+          BL_PROFILE_VAR_STOP(prof_rates);
 
-            for(int k=klo; k<=khi; k++) {
+          BL_PROFILE_VAR("Morrison::sedimentation", prof_sed);
+          ParallelFor( boxD, [=] AMREX_GPU_DEVICE (int i, int j, int )
+          {
+            {
+                const int k = klo; // the rates are those at the bottom of the column
                 // INITIALIZE PRECIP AND SNOW RATES
                 morr_arr(i,j,k,MORRInd::precrt) = Real(0);
                 morr_arr(i,j,k,MORRInd::snowrt) = Real(0);
@@ -2605,9 +2643,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 morr_arr(i,j,k,MORRInd::grplprt) = Real(0);
                 morr_arr(i,j,k,MORRInd::rainonlyprt) = Real(0);
                 morr_arr(i,j,k,MORRInd::snowonlyprt) = Real(0);
-            } // k
-
-            nstep = 1;
+            }
 
             // At the top of a fine patch, rain, snow, ... come in from the coarse level.
             // Add what enters during this step to the top cell as a tendency, before the
@@ -2628,66 +2664,86 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 for (int n = 0; n < MorrSed::NumComps; ++n) {
                     sed_arr(i,j,khi+1,n) += inflow_arr(i,j,khi+1,n);
                 }
-                ltrue = 1;
+                ltrue_arr(i,j,0) = 1;
             }
+          });
 
-            if (ltrue != 0) {
+          // Fall speeds, each cell on its own, in the columns that have something to do.
+          // ktop is the highest level with enough of any species to fall: nothing moves above it.
+          IArrayBox ktop_fab(boxD, 1, Arena_Used);
+          ktop_fab.template setVal<RunOn::Device>(klo-1);
+          auto const& ktop_arr = ktop_fab.array();
+
+          ParallelForActiveCells( box,
+          [=] AMREX_GPU_DEVICE (int i, int j, int ) -> bool { return ltrue_arr(i,j,0) != 0; },
+          [=] AMREX_GPU_DEVICE (int i, int j, int k)
+          {
             //goto 400
             // CALCULATE SEDIMENTATION
             // THE NUMERICS HERE FOLLOW FROM REISNER ET AL. (1998)
             // FALLOUT TERMS ARE CALCULATED ON SPLIT TIME STEPS TO ENSURE NUMERICAL
             // STABILITY, I.E. COURANT# < 1
-            // Loop from top to bottom (KTE to KTS)
-            for(int k=khi; k>=klo; k--) {
+            Real di0;                // DI0: Characteristic diameter for ice
+            Real ds0;                // DS0: Characteristic diameter for snow
+            Real dg0;                // DG0: Characteristic diameter for graupel
+
+            ds0 = three;       // Size distribution parameter for snow
+            di0 = three;       // Size distribution parameter for cloud ice
+            dg0 = three;       // Size distribution parameter for graupel
+
+            // Update prognostic variables with tendencies
+            morr_arr(i,j,k,MORRInd::dumi) = morr_arr(i,j,k,MORRInd::qi3d) + morr_arr(i,j,k,MORRInd::qi3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumqs) = morr_arr(i,j,k,MORRInd::qni3d) + morr_arr(i,j,k,MORRInd::qni3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumr) = morr_arr(i,j,k,MORRInd::qr3d) + morr_arr(i,j,k,MORRInd::qr3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumfni) = morr_arr(i,j,k,MORRInd::ni3d) + morr_arr(i,j,k,MORRInd::ni3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumfns) = morr_arr(i,j,k,MORRInd::ns3d) + morr_arr(i,j,k,MORRInd::ns3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumfnr) = morr_arr(i,j,k,MORRInd::nr3d) + morr_arr(i,j,k,MORRInd::nr3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumc) = morr_arr(i,j,k,MORRInd::qc3d) + morr_arr(i,j,k,MORRInd::qc3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumfnc) = morr_arr(i,j,k,MORRInd::nc3d) + morr_arr(i,j,k,MORRInd::nc3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumg) = morr_arr(i,j,k,MORRInd::qg3d) + morr_arr(i,j,k,MORRInd::qg3dten) * dt;
+            morr_arr(i,j,k,MORRInd::dumfng) = morr_arr(i,j,k,MORRInd::ng3d) + morr_arr(i,j,k,MORRInd::ng3dten) * dt;
+
+            // SWITCH FOR CONSTANT DROPLET NUMBER
+            if (iinum == 1) {
+              morr_arr(i,j,k,MORRInd::dumfnc) = morr_arr(i,j,k,MORRInd::nc3d);
+            }
+
+            // MAKE SURE NUMBER CONCENTRATIONS ARE POSITIVE
+            morr_arr(i,j,k,MORRInd::dumfni) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfni));
+            morr_arr(i,j,k,MORRInd::dumfns) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfns));
+            morr_arr(i,j,k,MORRInd::dumfnc) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfnc));
+            morr_arr(i,j,k,MORRInd::dumfnr) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfnr));
+            morr_arr(i,j,k,MORRInd::dumfng) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfng));
+
+            // Mass- and number-weighted fall speeds, zero for a species that is not here
+            Real umc = Real(0), umi = Real(0), umr = Real(0), ums = Real(0), umg = Real(0);
+            Real unc = Real(0), uni = Real(0), unr = Real(0), uns = Real(0), ung = Real(0);
+
+            if (morr_arr(i,j,k,MORRInd::dumc) >= m_qsmall || morr_arr(i,j,k,MORRInd::dumi) >= m_qsmall ||
+                morr_arr(i,j,k,MORRInd::dumr) >= m_qsmall || morr_arr(i,j,k,MORRInd::dumqs) >= m_qsmall ||
+                morr_arr(i,j,k,MORRInd::dumg) >= m_qsmall) {
+
+              // Cells of one column set this from different threads
+              Gpu::Atomic::Max(ktop_arr.ptr(i,j,0), k);
 
               Real dum;                // DUM: General dummy variable
-
-              Real di0;                // DI0: Characteristic diameter for ice
-              Real ds0;                // DS0: Characteristic diameter for snow
-              Real dg0;                // DG0: Characteristic diameter for graupel
               Real lammax;             // LAMMAX: Maximum value for slope parameter
               Real lammin;             // LAMMIN: Minimum value for slope parameter
-
-              ds0 = three;       // Size distribution parameter for snow
-              di0 = three;       // Size distribution parameter for cloud ice
-              dg0 = three;       // Size distribution parameter for graupel
-
-              // Update prognostic variables with tendencies
-              morr_arr(i,j,k,MORRInd::dumi) = morr_arr(i,j,k,MORRInd::qi3d) + morr_arr(i,j,k,MORRInd::qi3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumqs) = morr_arr(i,j,k,MORRInd::qni3d) + morr_arr(i,j,k,MORRInd::qni3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumr) = morr_arr(i,j,k,MORRInd::qr3d) + morr_arr(i,j,k,MORRInd::qr3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumfni) = morr_arr(i,j,k,MORRInd::ni3d) + morr_arr(i,j,k,MORRInd::ni3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumfns) = morr_arr(i,j,k,MORRInd::ns3d) + morr_arr(i,j,k,MORRInd::ns3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumfnr) = morr_arr(i,j,k,MORRInd::nr3d) + morr_arr(i,j,k,MORRInd::nr3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumc) = morr_arr(i,j,k,MORRInd::qc3d) + morr_arr(i,j,k,MORRInd::qc3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumfnc) = morr_arr(i,j,k,MORRInd::nc3d) + morr_arr(i,j,k,MORRInd::nc3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumg) = morr_arr(i,j,k,MORRInd::qg3d) + morr_arr(i,j,k,MORRInd::qg3dten) * dt;
-              morr_arr(i,j,k,MORRInd::dumfng) = morr_arr(i,j,k,MORRInd::ng3d) + morr_arr(i,j,k,MORRInd::ng3dten) * dt;
-
-              // SWITCH FOR CONSTANT DROPLET NUMBER
-              if (iinum == 1) {
-                morr_arr(i,j,k,MORRInd::dumfnc) = morr_arr(i,j,k,MORRInd::nc3d);
-              }
-
-              // MAKE SURE NUMBER CONCENTRATIONS ARE POSITIVE
-              morr_arr(i,j,k,MORRInd::dumfni) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfni));
-              morr_arr(i,j,k,MORRInd::dumfns) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfns));
-              morr_arr(i,j,k,MORRInd::dumfnc) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfnc));
-              morr_arr(i,j,k,MORRInd::dumfnr) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfnr));
-              morr_arr(i,j,k,MORRInd::dumfng) = amrex::max(Real(0), morr_arr(i,j,k,MORRInd::dumfng));
+              // Slope parameters, set and used only where the species is present
+              Real dlamc = Real(0), dlami = Real(0), dlamr = Real(0), dlams = Real(0), dlamg = Real(0);
 
               // CLOUD ICE
               if (morr_arr(i,j,k,MORRInd::dumi) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::dlami) = std::pow(m_cons12 * morr_arr(i,j,k,MORRInd::dumfni) / morr_arr(i,j,k,MORRInd::dumi), one/di0);
-                morr_arr(i,j,k,MORRInd::dlami) = amrex::max(morr_arr(i,j,k,MORRInd::dlami), m_lammini);
-                morr_arr(i,j,k,MORRInd::dlami) = amrex::min(morr_arr(i,j,k,MORRInd::dlami), m_lammaxi);
+                dlami = std::pow(m_cons12 * morr_arr(i,j,k,MORRInd::dumfni) / morr_arr(i,j,k,MORRInd::dumi), one/di0);
+                dlami = amrex::max(dlami, m_lammini);
+                dlami = amrex::min(dlami, m_lammaxi);
               }
 
               // RAIN
               if (morr_arr(i,j,k,MORRInd::dumr) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::dlamr) = std::pow(m_pi * m_rhow * morr_arr(i,j,k,MORRInd::dumfnr) / morr_arr(i,j,k,MORRInd::dumr), one/three);
-                morr_arr(i,j,k,MORRInd::dlamr) = amrex::max(morr_arr(i,j,k,MORRInd::dlamr), m_lamminr);
-                morr_arr(i,j,k,MORRInd::dlamr) = amrex::min(morr_arr(i,j,k,MORRInd::dlamr), m_lammaxr);
+                dlamr = std::pow(m_pi * m_rhow * morr_arr(i,j,k,MORRInd::dumfnr) / morr_arr(i,j,k,MORRInd::dumr), one/three);
+                dlamr = amrex::max(dlamr, m_lamminr);
+                dlamr = amrex::min(dlamr, m_lammaxr);
               }
 
               // CLOUD DROPLETS
@@ -2698,277 +2754,201 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 morr_arr(i,j,k,MORRInd::pgam) = amrex::max(morr_arr(i,j,k,MORRInd::pgam), Real(2));
                 morr_arr(i,j,k,MORRInd::pgam) = amrex::min(morr_arr(i,j,k,MORRInd::pgam), Real(10.0));
 
-                morr_arr(i,j,k,MORRInd::dlamc) = std::pow(m_cons26 * morr_arr(i,j,k,MORRInd::dumfnc) * gamma_function(morr_arr(i,j,k,MORRInd::pgam) + Real(4.0)) /
+                dlamc = std::pow(m_cons26 * morr_arr(i,j,k,MORRInd::dumfnc) * gamma_function(morr_arr(i,j,k,MORRInd::pgam) + Real(4.0)) /
                                         (morr_arr(i,j,k,MORRInd::dumc) * gamma_function(morr_arr(i,j,k,MORRInd::pgam) + one)), one/three);
                 lammin = (morr_arr(i,j,k,MORRInd::pgam) + one) / Real(60.0e-6);
                 lammax = (morr_arr(i,j,k,MORRInd::pgam) + one) / Real(1.0e-6);
-                morr_arr(i,j,k,MORRInd::dlamc) = amrex::max(morr_arr(i,j,k,MORRInd::dlamc), lammin);
-                morr_arr(i,j,k,MORRInd::dlamc) = amrex::min(morr_arr(i,j,k,MORRInd::dlamc), lammax);
+                dlamc = amrex::max(dlamc, lammin);
+                dlamc = amrex::min(dlamc, lammax);
               }
 
               // SNOW
               if (morr_arr(i,j,k,MORRInd::dumqs) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::dlams) = std::pow(m_cons1 * morr_arr(i,j,k,MORRInd::dumfns) / morr_arr(i,j,k,MORRInd::dumqs), one/ds0);
-                morr_arr(i,j,k,MORRInd::dlams) = amrex::max(morr_arr(i,j,k,MORRInd::dlams), m_lammins);
-                morr_arr(i,j,k,MORRInd::dlams) = amrex::min(morr_arr(i,j,k,MORRInd::dlams), m_lammaxs);
+                dlams = std::pow(m_cons1 * morr_arr(i,j,k,MORRInd::dumfns) / morr_arr(i,j,k,MORRInd::dumqs), one/ds0);
+                dlams = amrex::max(dlams, m_lammins);
+                dlams = amrex::min(dlams, m_lammaxs);
               }
 
               // GRAUPEL
               if (morr_arr(i,j,k,MORRInd::dumg) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::dlamg) = std::pow(m_cons2 * morr_arr(i,j,k,MORRInd::dumfng) / morr_arr(i,j,k,MORRInd::dumg), one/dg0);
-                morr_arr(i,j,k,MORRInd::dlamg) = amrex::max(morr_arr(i,j,k,MORRInd::dlamg), m_lamming);
-                morr_arr(i,j,k,MORRInd::dlamg) = amrex::min(morr_arr(i,j,k,MORRInd::dlamg), m_lammaxg);
+                dlamg = std::pow(m_cons2 * morr_arr(i,j,k,MORRInd::dumfng) / morr_arr(i,j,k,MORRInd::dumg), one/dg0);
+                dlamg = amrex::max(dlamg, m_lamming);
+                dlamg = amrex::min(dlamg, m_lammaxg);
               }
 
               // Calculate number-weighted and mass-weighted terminal fall speeds
               // CLOUD WATER
               if (morr_arr(i,j,k,MORRInd::dumc) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::unc) = morr_arr(i,j,k,MORRInd::acn) * gamma_function(one + m_bc + morr_arr(i,j,k,MORRInd::pgam)) /
-                             (std::pow(morr_arr(i,j,k,MORRInd::dlamc), m_bc) * gamma_function(morr_arr(i,j,k,MORRInd::pgam) + one));
-                morr_arr(i,j,k,MORRInd::umc) = morr_arr(i,j,k,MORRInd::acn) * gamma_function(Real(4.) + m_bc + morr_arr(i,j,k,MORRInd::pgam)) /
-                             (std::pow(morr_arr(i,j,k,MORRInd::dlamc), m_bc) * gamma_function(morr_arr(i,j,k,MORRInd::pgam) + Real(4.)));
+                unc = morr_arr(i,j,k,MORRInd::acn) * gamma_function(one + m_bc + morr_arr(i,j,k,MORRInd::pgam)) /
+                             (std::pow(dlamc, m_bc) * gamma_function(morr_arr(i,j,k,MORRInd::pgam) + one));
+                umc = morr_arr(i,j,k,MORRInd::acn) * gamma_function(Real(4.) + m_bc + morr_arr(i,j,k,MORRInd::pgam)) /
+                             (std::pow(dlamc, m_bc) * gamma_function(morr_arr(i,j,k,MORRInd::pgam) + Real(4.)));
               } else {
-                morr_arr(i,j,k,MORRInd::umc) = Real(0);
-                morr_arr(i,j,k,MORRInd::unc) = Real(0);
+                umc = Real(0);
+                unc = Real(0);
               }
 
               // CLOUD ICE
               if (morr_arr(i,j,k,MORRInd::dumi) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::uni) = morr_arr(i,j,k,MORRInd::ain) * m_cons27 / std::pow(morr_arr(i,j,k,MORRInd::dlami), m_bi);
-                morr_arr(i,j,k,MORRInd::umi) = morr_arr(i,j,k,MORRInd::ain) * m_cons28 / std::pow(morr_arr(i,j,k,MORRInd::dlami), m_bi);
+                uni = morr_arr(i,j,k,MORRInd::ain) * m_cons27 / std::pow(dlami, m_bi);
+                umi = morr_arr(i,j,k,MORRInd::ain) * m_cons28 / std::pow(dlami, m_bi);
               } else {
-                morr_arr(i,j,k,MORRInd::umi) = Real(0);
-                morr_arr(i,j,k,MORRInd::uni) = Real(0);
+                umi = Real(0);
+                uni = Real(0);
               }
 
               // RAIN
               if (morr_arr(i,j,k,MORRInd::dumr) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::unr) = morr_arr(i,j,k,MORRInd::arn) * m_cons6 / std::pow(morr_arr(i,j,k,MORRInd::dlamr), m_br);
-                morr_arr(i,j,k,MORRInd::umr) = morr_arr(i,j,k,MORRInd::arn) * m_cons4 / std::pow(morr_arr(i,j,k,MORRInd::dlamr), m_br);
+                unr = morr_arr(i,j,k,MORRInd::arn) * m_cons6 / std::pow(dlamr, m_br);
+                umr = morr_arr(i,j,k,MORRInd::arn) * m_cons4 / std::pow(dlamr, m_br);
               } else {
-                morr_arr(i,j,k,MORRInd::umr) = Real(0);
-                morr_arr(i,j,k,MORRInd::unr) = Real(0);
+                umr = Real(0);
+                unr = Real(0);
               }
 
               // SNOW
               if (morr_arr(i,j,k,MORRInd::dumqs) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::ums) = morr_arr(i,j,k,MORRInd::asn) * m_cons3 / std::pow(morr_arr(i,j,k,MORRInd::dlams), m_bs);
-                morr_arr(i,j,k,MORRInd::uns) = morr_arr(i,j,k,MORRInd::asn) * m_cons5 / std::pow(morr_arr(i,j,k,MORRInd::dlams), m_bs);
+                ums = morr_arr(i,j,k,MORRInd::asn) * m_cons3 / std::pow(dlams, m_bs);
+                uns = morr_arr(i,j,k,MORRInd::asn) * m_cons5 / std::pow(dlams, m_bs);
               } else {
-                morr_arr(i,j,k,MORRInd::ums) = Real(0);
-                morr_arr(i,j,k,MORRInd::uns) = Real(0);
+                ums = Real(0);
+                uns = Real(0);
               }
 
               // GRAUPEL
               if (morr_arr(i,j,k,MORRInd::dumg) >= m_qsmall) {
-                morr_arr(i,j,k,MORRInd::umg) = morr_arr(i,j,k,MORRInd::agn) * m_cons7 / std::pow(morr_arr(i,j,k,MORRInd::dlamg), m_bg);
-                morr_arr(i,j,k,MORRInd::ung) = morr_arr(i,j,k,MORRInd::agn) * m_cons8 / std::pow(morr_arr(i,j,k,MORRInd::dlamg), m_bg);
+                umg = morr_arr(i,j,k,MORRInd::agn) * m_cons7 / std::pow(dlamg, m_bg);
+                ung = morr_arr(i,j,k,MORRInd::agn) * m_cons8 / std::pow(dlamg, m_bg);
               } else {
-                morr_arr(i,j,k,MORRInd::umg) = Real(0);
-                morr_arr(i,j,k,MORRInd::ung) = Real(0);
+                umg = Real(0);
+                ung = Real(0);
               }
 
               // SET REALISTIC LIMITS ON FALLSPEED
               // Bug fix, 10/08/09
               dum = std::pow(m_rhosu / morr_arr(i,j,k,MORRInd::rho), Real(0.54));
-              morr_arr(i,j,k,MORRInd::ums) = std::min(morr_arr(i,j,k,MORRInd::ums), Real(1.2) * dum);
-              morr_arr(i,j,k,MORRInd::uns) = std::min(morr_arr(i,j,k,MORRInd::uns), Real(1.2) * dum);
+              ums = std::min(ums, Real(1.2) * dum);
+              uns = std::min(uns, Real(1.2) * dum);
 
               // Fix 053011
               // Fix for correction by AA 4/6/11
-              morr_arr(i,j,k,MORRInd::umi) = std::min(morr_arr(i,j,k,MORRInd::umi), Real(1.2) * std::pow(m_rhosu / morr_arr(i,j,k,MORRInd::rho), Real(0.35)));
-              morr_arr(i,j,k,MORRInd::uni) = std::min(morr_arr(i,j,k,MORRInd::uni), Real(1.2) * std::pow(m_rhosu / morr_arr(i,j,k,MORRInd::rho), Real(0.35)));
-              morr_arr(i,j,k,MORRInd::umr) = std::min(morr_arr(i,j,k,MORRInd::umr), Real(9.1) * dum);
-              morr_arr(i,j,k,MORRInd::unr) = std::min(morr_arr(i,j,k,MORRInd::unr), Real(9.1) * dum);
-              morr_arr(i,j,k,MORRInd::umg) = std::min(morr_arr(i,j,k,MORRInd::umg), Real(20.) * dum);
-              morr_arr(i,j,k,MORRInd::ung) = std::min(morr_arr(i,j,k,MORRInd::ung), Real(20.) * dum);
+              umi = std::min(umi, Real(1.2) * std::pow(m_rhosu / morr_arr(i,j,k,MORRInd::rho), Real(0.35)));
+              uni = std::min(uni, Real(1.2) * std::pow(m_rhosu / morr_arr(i,j,k,MORRInd::rho), Real(0.35)));
+              umr = std::min(umr, Real(9.1) * dum);
+              unr = std::min(unr, Real(9.1) * dum);
+              umg = std::min(umg, Real(20.) * dum);
+              ung = std::min(ung, Real(20.) * dum);
+            }
 
-              // Set fall speed values
-              morr_arr(i,j,k,MORRInd::fr) = morr_arr(i,j,k,MORRInd::umr);         // RAIN FALL SPEED
-              morr_arr(i,j,k,MORRInd::fi) = morr_arr(i,j,k,MORRInd::umi);         // CLOUD ICE FALL SPEED
-              morr_arr(i,j,k,MORRInd::fni) = morr_arr(i,j,k,MORRInd::uni);        // CLOUD ICE NUMBER FALL SPEED
-              morr_arr(i,j,k,MORRInd::fs) = morr_arr(i,j,k,MORRInd::ums);         // SNOW FALL SPEED
-              morr_arr(i,j,k,MORRInd::fns) = morr_arr(i,j,k,MORRInd::uns);        // SNOW NUMBER FALL SPEED
-              morr_arr(i,j,k,MORRInd::fnr) = morr_arr(i,j,k,MORRInd::unr);        // RAIN NUMBER FALL SPEED
-              morr_arr(i,j,k,MORRInd::fc) = morr_arr(i,j,k,MORRInd::umc);         // CLOUD WATER FALL SPEED
-              morr_arr(i,j,k,MORRInd::fnc) = morr_arr(i,j,k,MORRInd::unc);        // CLOUD NUMBER FALL SPEED
-              morr_arr(i,j,k,MORRInd::fg) = morr_arr(i,j,k,MORRInd::umg);         // GRAUPEL FALL SPEED
-              morr_arr(i,j,k,MORRInd::fng) = morr_arr(i,j,k,MORRInd::ung);        // GRAUPEL NUMBER FALL SPEED
+            // Set fall speed values
+            morr_arr(i,j,k,MORRInd::fr) = umr;         // RAIN FALL SPEED
+            morr_arr(i,j,k,MORRInd::fi) = umi;         // CLOUD ICE FALL SPEED
+            morr_arr(i,j,k,MORRInd::fni) = uni;        // CLOUD ICE NUMBER FALL SPEED
+            morr_arr(i,j,k,MORRInd::fs) = ums;         // SNOW FALL SPEED
+            morr_arr(i,j,k,MORRInd::fns) = uns;        // SNOW NUMBER FALL SPEED
+            morr_arr(i,j,k,MORRInd::fnr) = unr;        // RAIN NUMBER FALL SPEED
+            morr_arr(i,j,k,MORRInd::fc) = umc;         // CLOUD WATER FALL SPEED
+            morr_arr(i,j,k,MORRInd::fnc) = unc;        // CLOUD NUMBER FALL SPEED
+            morr_arr(i,j,k,MORRInd::fg) = umg;         // GRAUPEL FALL SPEED
+            morr_arr(i,j,k,MORRInd::fng) = ung;        // GRAUPEL NUMBER FALL SPEED
 
-              // V3.3 MODIFY FALLSPEED BELOW LEVEL OF PRECIP
-              if (morr_arr(i,j,k,MORRInd::fr) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fr) = morr_arr(i,j,k+1,MORRInd::fr);
-              }
-              if (morr_arr(i,j,k,MORRInd::fi) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fi) = morr_arr(i,j,k+1,MORRInd::fi);
-              }
-              if (morr_arr(i,j,k,MORRInd::fni) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fni) = morr_arr(i,j,k+1,MORRInd::fni);
-              }
-              if (morr_arr(i,j,k,MORRInd::fs) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fs) = morr_arr(i,j,k+1,MORRInd::fs);
-              }
-              if (morr_arr(i,j,k,MORRInd::fns) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fns) = morr_arr(i,j,k+1,MORRInd::fns);
-              }
-              if (morr_arr(i,j,k,MORRInd::fnr) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fnr) = morr_arr(i,j,k+1,MORRInd::fnr);
-              }
-              if (morr_arr(i,j,k,MORRInd::fc) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fc) = morr_arr(i,j,k+1,MORRInd::fc);
-              }
-              if (morr_arr(i,j,k,MORRInd::fnc) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fnc) = morr_arr(i,j,k+1,MORRInd::fnc);
-              }
-              if (morr_arr(i,j,k,MORRInd::fg) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fg) = morr_arr(i,j,k+1,MORRInd::fg);
-              }
-              if (morr_arr(i,j,k,MORRInd::fng) < Real(1.e-10)) {
-                morr_arr(i,j,k,MORRInd::fng) = morr_arr(i,j,k+1,MORRInd::fng);
-              }
+            // MULTIPLY VARIABLES BY RHO
+            morr_arr(i,j,k,MORRInd::dumr) = morr_arr(i,j,k,MORRInd::dumr) * morr_arr(i,j,k,MORRInd::rho);       // Rain water content * density
+            morr_arr(i,j,k,MORRInd::dumi) = morr_arr(i,j,k,MORRInd::dumi) * morr_arr(i,j,k,MORRInd::rho);       // Cloud ice content * density
+            morr_arr(i,j,k,MORRInd::dumfni) = morr_arr(i,j,k,MORRInd::dumfni) * morr_arr(i,j,k,MORRInd::rho);   // Cloud ice number * density
+            morr_arr(i,j,k,MORRInd::dumqs) = morr_arr(i,j,k,MORRInd::dumqs) * morr_arr(i,j,k,MORRInd::rho);     // Snow content * density
+            morr_arr(i,j,k,MORRInd::dumfns) = morr_arr(i,j,k,MORRInd::dumfns) * morr_arr(i,j,k,MORRInd::rho);   // Snow number * density
+            morr_arr(i,j,k,MORRInd::dumfnr) = morr_arr(i,j,k,MORRInd::dumfnr) * morr_arr(i,j,k,MORRInd::rho);   // Rain number * density
+            morr_arr(i,j,k,MORRInd::dumc) = morr_arr(i,j,k,MORRInd::dumc) * morr_arr(i,j,k,MORRInd::rho);       // Cloud water content * density
+            morr_arr(i,j,k,MORRInd::dumfnc) = morr_arr(i,j,k,MORRInd::dumfnc) * morr_arr(i,j,k,MORRInd::rho);   // Cloud droplet number * density
+            morr_arr(i,j,k,MORRInd::dumg) = morr_arr(i,j,k,MORRInd::dumg) * morr_arr(i,j,k,MORRInd::rho);       // Graupel content * density
+            morr_arr(i,j,k,MORRInd::dumfng) = morr_arr(i,j,k,MORRInd::dumfng) * morr_arr(i,j,k,MORRInd::rho);   // Graupel number * density
+          });
 
+          ParallelForActiveColumns( boxD,
+          [=] AMREX_GPU_DEVICE (int i, int j) -> bool { return ktop_arr(i,j,0) >= klo; },
+          [=] AMREX_GPU_DEVICE (int i, int j, int )
+          {
+            // A column is one thread, and its levels depend on each other, so the time here is
+            // mostly spent waiting for memory: what a level hands to the next is kept in locals.
+            const int ktop = ktop_arr(i,j,0);
+
+            // The falling quantities, their fall speeds and their tendencies, as in MorrSed
+            constexpr int ns = MorrSed::NumComps;
+            constexpr int qty[ns] = {MORRInd::dumc, MORRInd::dumi, MORRInd::dumr, MORRInd::dumqs, MORRInd::dumg,
+                                     MORRInd::dumfnc, MORRInd::dumfni, MORRInd::dumfnr, MORRInd::dumfns, MORRInd::dumfng};
+            constexpr int vel[ns] = {MORRInd::fc, MORRInd::fi, MORRInd::fr, MORRInd::fs, MORRInd::fg,
+                                     MORRInd::fnc, MORRInd::fni, MORRInd::fnr, MORRInd::fns, MORRInd::fng};
+            constexpr int ten[ns] = {MORRInd::qcsten, MORRInd::qisten, MORRInd::qrsten, MORRInd::qnisten, MORRInd::qgsten,
+                                     MORRInd::nc3dten, MORRInd::ni3dten, MORRInd::nr3dten, MORRInd::ns3dten, MORRInd::ng3dten};
+
+            int nstep = 1;                   // NSTEP: Timestep counter
+            Real above[ns];                  // value at the level above
+
+            // V3.3 MODIFY FALLSPEED BELOW LEVEL OF PRECIP
+            // (the top level has nothing above it to copy from)
+            for (int n = 0; n < ns; ++n) { above[n] = Real(0); }
+            for (int k = ktop; k >= klo; k--) {
+              Real rgvm = Real(0);           // RGVM: Maximum fall speed at this level
+              for (int n = 0; n < ns; ++n) {
+                Real v = morr_arr(i,j,k,vel[n]);
+                if (k < khi && v < Real(1.e-10)) {
+                  v = above[n];
+                  morr_arr(i,j,k,vel[n]) = v;
+                }
+                above[n] = v;
+                rgvm = std::max(rgvm, v);
+              }
               // CALCULATE NUMBER OF SPLIT TIME STEPS
-              // Find maximum fall speed at this point
-              morr_arr(i,j,k,MORRInd::rgvm) = std::max({morr_arr(i,j,k,MORRInd::fr), morr_arr(i,j,k,MORRInd::fi), morr_arr(i,j,k,MORRInd::fs), morr_arr(i,j,k,MORRInd::fc),
-                  morr_arr(i,j,k,MORRInd::fni), morr_arr(i,j,k,MORRInd::fnr), morr_arr(i,j,k,MORRInd::fns), morr_arr(i,j,k,MORRInd::fnc),
-                  morr_arr(i,j,k,MORRInd::fg), morr_arr(i,j,k,MORRInd::fng)});
-
-              // Calculate number of steps (dt and nstep would need to be defined elsewhere)
-              nstep = std::max(static_cast<int>(morr_arr(i,j,k,MORRInd::rgvm) * dt / morr_arr(i,j,k,MORRInd::dzq) + one), nstep);
-              // MULTIPLY VARIABLES BY RHO
-              morr_arr(i,j,k,MORRInd::dumr) = morr_arr(i,j,k,MORRInd::dumr) * morr_arr(i,j,k,MORRInd::rho);       // Rain water content * density
-              morr_arr(i,j,k,MORRInd::dumi) = morr_arr(i,j,k,MORRInd::dumi) * morr_arr(i,j,k,MORRInd::rho);       // Cloud ice content * density
-              morr_arr(i,j,k,MORRInd::dumfni) = morr_arr(i,j,k,MORRInd::dumfni) * morr_arr(i,j,k,MORRInd::rho);   // Cloud ice number * density
-              morr_arr(i,j,k,MORRInd::dumqs) = morr_arr(i,j,k,MORRInd::dumqs) * morr_arr(i,j,k,MORRInd::rho);     // Snow content * density
-              morr_arr(i,j,k,MORRInd::dumfns) = morr_arr(i,j,k,MORRInd::dumfns) * morr_arr(i,j,k,MORRInd::rho);   // Snow number * density
-              morr_arr(i,j,k,MORRInd::dumfnr) = morr_arr(i,j,k,MORRInd::dumfnr) * morr_arr(i,j,k,MORRInd::rho);   // Rain number * density
-              morr_arr(i,j,k,MORRInd::dumc) = morr_arr(i,j,k,MORRInd::dumc) * morr_arr(i,j,k,MORRInd::rho);       // Cloud water content * density
-              morr_arr(i,j,k,MORRInd::dumfnc) = morr_arr(i,j,k,MORRInd::dumfnc) * morr_arr(i,j,k,MORRInd::rho);   // Cloud droplet number * density
-              morr_arr(i,j,k,MORRInd::dumg) = morr_arr(i,j,k,MORRInd::dumg) * morr_arr(i,j,k,MORRInd::rho);       // Graupel content * density
-              morr_arr(i,j,k,MORRInd::dumfng) = morr_arr(i,j,k,MORRInd::dumfng) * morr_arr(i,j,k,MORRInd::rho);   // Graupel number * density
-            } // k
+              nstep = std::max(static_cast<int>(rgvm * dt / morr_arr(i,j,k,MORRInd::dzq) + one), nstep);
+            }
 
             // Main time stepping loop for sedimentation
-            for (int n = 1; n <= nstep; n++) {
-              // Calculate initial fallout for each hydrometeor type for all levels
-              for (int k = klo; k <= khi; k++) {
-                morr_arr(i,j,k,MORRInd::faloutr) = morr_arr(i,j,k,MORRInd::fr) * morr_arr(i,j,k,MORRInd::dumr);
-                morr_arr(i,j,k,MORRInd::falouti) = morr_arr(i,j,k,MORRInd::fi) * morr_arr(i,j,k,MORRInd::dumi);
-                morr_arr(i,j,k,MORRInd::faloutni) = morr_arr(i,j,k,MORRInd::fni) * morr_arr(i,j,k,MORRInd::dumfni);
-                morr_arr(i,j,k,MORRInd::falouts) = morr_arr(i,j,k,MORRInd::fs) * morr_arr(i,j,k,MORRInd::dumqs);
-                morr_arr(i,j,k,MORRInd::faloutns) = morr_arr(i,j,k,MORRInd::fns) * morr_arr(i,j,k,MORRInd::dumfns);
-                morr_arr(i,j,k,MORRInd::faloutnr) = morr_arr(i,j,k,MORRInd::fnr) * morr_arr(i,j,k,MORRInd::dumfnr);
-                morr_arr(i,j,k,MORRInd::faloutc) = morr_arr(i,j,k,MORRInd::fc) * morr_arr(i,j,k,MORRInd::dumc);
-                morr_arr(i,j,k,MORRInd::faloutnc) = morr_arr(i,j,k,MORRInd::fnc) * morr_arr(i,j,k,MORRInd::dumfnc);
-                morr_arr(i,j,k,MORRInd::faloutg) = morr_arr(i,j,k,MORRInd::fg) * morr_arr(i,j,k,MORRInd::dumg);
-                morr_arr(i,j,k,MORRInd::faloutng) = morr_arr(i,j,k,MORRInd::fng) * morr_arr(i,j,k,MORRInd::dumfng);
+            const Real dt_sub = dt / nstep;
+            for (int m = 1; m <= nstep; m++) {
+              // From here on, above is the flux out of the bottom of the level above
+              for (int n = 0; n < ns; ++n) { above[n] = Real(0); }
+              for (int k = ktop; k >= klo; k--) {
+                const Real dzq = morr_arr(i,j,k,MORRInd::dzq);
+                const Real rho = morr_arr(i,j,k,MORRInd::rho);
+                for (int n = 0; n < ns; ++n) {
+                  // falout is the flux out of the bottom of cell k (face k) for this substep
+                  const Real falout = morr_arr(i,j,k,vel[n]) * morr_arr(i,j,k,qty[n]);
+                  sed_arr(i,j,k,n) += falout * dt_sub;
 
-                // falout is the flux out of the bottom of cell k (face k) for this substep
-                const Real dt_sub = dt / nstep;
-                sed_arr(i,j,k,MorrSed::qc) += morr_arr(i,j,k,MORRInd::faloutc)  * dt_sub;
-                sed_arr(i,j,k,MorrSed::qi) += morr_arr(i,j,k,MORRInd::falouti)  * dt_sub;
-                sed_arr(i,j,k,MorrSed::qr) += morr_arr(i,j,k,MORRInd::faloutr)  * dt_sub;
-                sed_arr(i,j,k,MorrSed::qs) += morr_arr(i,j,k,MORRInd::falouts)  * dt_sub;
-                sed_arr(i,j,k,MorrSed::qg) += morr_arr(i,j,k,MORRInd::faloutg)  * dt_sub;
-                sed_arr(i,j,k,MorrSed::nc) += morr_arr(i,j,k,MORRInd::faloutnc) * dt_sub;
-                sed_arr(i,j,k,MorrSed::ni) += morr_arr(i,j,k,MORRInd::faloutni) * dt_sub;
-                sed_arr(i,j,k,MorrSed::nr) += morr_arr(i,j,k,MORRInd::faloutnr) * dt_sub;
-                sed_arr(i,j,k,MorrSed::ns) += morr_arr(i,j,k,MORRInd::faloutns) * dt_sub;
-                sed_arr(i,j,k,MorrSed::ng) += morr_arr(i,j,k,MORRInd::faloutng) * dt_sub;
-              } //k
-
-              // Process top of model level
-              int k = khi;
-
-              // Calculate tendencies at top level
-              morr_arr(i,j,k,MORRInd::faltndr) = morr_arr(i,j,k,MORRInd::faloutr) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltndi) = morr_arr(i,j,k,MORRInd::falouti) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltndni) = morr_arr(i,j,k,MORRInd::faloutni) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltnds) = morr_arr(i,j,k,MORRInd::falouts) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltndns) = morr_arr(i,j,k,MORRInd::faloutns) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltndnr) = morr_arr(i,j,k,MORRInd::faloutnr) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltndc) = morr_arr(i,j,k,MORRInd::faloutc) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltndnc) = morr_arr(i,j,k,MORRInd::faloutnc) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltndg) = morr_arr(i,j,k,MORRInd::faloutg) / morr_arr(i,j,k,MORRInd::dzq);
-              morr_arr(i,j,k,MORRInd::faltndng) = morr_arr(i,j,k,MORRInd::faloutng) / morr_arr(i,j,k,MORRInd::dzq);
-
-              // Add fallout terms to Eulerian tendencies (scaled by time step and density)
-              morr_arr(i,j,k,MORRInd::qrsten) = morr_arr(i,j,k,MORRInd::qrsten) - morr_arr(i,j,k,MORRInd::faltndr) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::qisten) = morr_arr(i,j,k,MORRInd::qisten) - morr_arr(i,j,k,MORRInd::faltndi) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::ni3dten) = morr_arr(i,j,k,MORRInd::ni3dten) - morr_arr(i,j,k,MORRInd::faltndni) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::qnisten) = morr_arr(i,j,k,MORRInd::qnisten) - morr_arr(i,j,k,MORRInd::faltnds) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::ns3dten) = morr_arr(i,j,k,MORRInd::ns3dten) - morr_arr(i,j,k,MORRInd::faltndns) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::nr3dten) = morr_arr(i,j,k,MORRInd::nr3dten) - morr_arr(i,j,k,MORRInd::faltndnr) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::qcsten) = morr_arr(i,j,k,MORRInd::qcsten) - morr_arr(i,j,k,MORRInd::faltndc) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::nc3dten) = morr_arr(i,j,k,MORRInd::nc3dten) - morr_arr(i,j,k,MORRInd::faltndnc) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::qgsten) = morr_arr(i,j,k,MORRInd::qgsten) - morr_arr(i,j,k,MORRInd::faltndg) / nstep / morr_arr(i,j,k,MORRInd::rho);
-              morr_arr(i,j,k,MORRInd::ng3dten) = morr_arr(i,j,k,MORRInd::ng3dten) - morr_arr(i,j,k,MORRInd::faltndng) / nstep / morr_arr(i,j,k,MORRInd::rho);
-
-              // Update temporary working variables
-              morr_arr(i,j,k,MORRInd::dumr) = morr_arr(i,j,k,MORRInd::dumr) - morr_arr(i,j,k,MORRInd::faltndr) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumi) = morr_arr(i,j,k,MORRInd::dumi) - morr_arr(i,j,k,MORRInd::faltndi) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumfni) = morr_arr(i,j,k,MORRInd::dumfni) - morr_arr(i,j,k,MORRInd::faltndni) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumqs) = morr_arr(i,j,k,MORRInd::dumqs) - morr_arr(i,j,k,MORRInd::faltnds) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumfns) = morr_arr(i,j,k,MORRInd::dumfns) - morr_arr(i,j,k,MORRInd::faltndns) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumfnr) = morr_arr(i,j,k,MORRInd::dumfnr) - morr_arr(i,j,k,MORRInd::faltndnr) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumc) = morr_arr(i,j,k,MORRInd::dumc) - morr_arr(i,j,k,MORRInd::faltndc) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumfnc) = morr_arr(i,j,k,MORRInd::dumfnc) - morr_arr(i,j,k,MORRInd::faltndnc) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumg) = morr_arr(i,j,k,MORRInd::dumg) - morr_arr(i,j,k,MORRInd::faltndg) * dt / nstep;
-              morr_arr(i,j,k,MORRInd::dumfng) = morr_arr(i,j,k,MORRInd::dumfng) - morr_arr(i,j,k,MORRInd::faltndng) * dt / nstep;
-
-              // Process remaining levels from top to bottom
-              for (k = khi-1; k >= klo; k--) {
-                // Calculate tendencies based on difference between levels
-                morr_arr(i,j,k,MORRInd::faltndr) = (morr_arr(i,j,k+1,MORRInd::faloutr) - morr_arr(i,j,k,MORRInd::faloutr)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltndi) = (morr_arr(i,j,k+1,MORRInd::falouti) - morr_arr(i,j,k,MORRInd::falouti)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltndni) = (morr_arr(i,j,k+1,MORRInd::faloutni) - morr_arr(i,j,k,MORRInd::faloutni)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltnds) = (morr_arr(i,j,k+1,MORRInd::falouts) - morr_arr(i,j,k,MORRInd::falouts)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltndns) = (morr_arr(i,j,k+1,MORRInd::faloutns) - morr_arr(i,j,k,MORRInd::faloutns)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltndnr) = (morr_arr(i,j,k+1,MORRInd::faloutnr) - morr_arr(i,j,k,MORRInd::faloutnr)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltndc) = (morr_arr(i,j,k+1,MORRInd::faloutc) - morr_arr(i,j,k,MORRInd::faloutc)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltndnc) = (morr_arr(i,j,k+1,MORRInd::faloutnc) - morr_arr(i,j,k,MORRInd::faloutnc)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltndg) = (morr_arr(i,j,k+1,MORRInd::faloutg) - morr_arr(i,j,k,MORRInd::faloutg)) / morr_arr(i,j,k,MORRInd::dzq);
-                morr_arr(i,j,k,MORRInd::faltndng) = (morr_arr(i,j,k+1,MORRInd::faloutng) - morr_arr(i,j,k,MORRInd::faloutng)) / morr_arr(i,j,k,MORRInd::dzq);
-
-                // Add fallout terms to Eulerian tendencies (positive here, as mass flows in from above)
-                morr_arr(i,j,k,MORRInd::qrsten) = morr_arr(i,j,k,MORRInd::qrsten) + morr_arr(i,j,k,MORRInd::faltndr) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::qisten) = morr_arr(i,j,k,MORRInd::qisten) + morr_arr(i,j,k,MORRInd::faltndi) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::ni3dten) = morr_arr(i,j,k,MORRInd::ni3dten) + morr_arr(i,j,k,MORRInd::faltndni) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::qnisten) = morr_arr(i,j,k,MORRInd::qnisten) + morr_arr(i,j,k,MORRInd::faltnds) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::ns3dten) = morr_arr(i,j,k,MORRInd::ns3dten) + morr_arr(i,j,k,MORRInd::faltndns) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::nr3dten) = morr_arr(i,j,k,MORRInd::nr3dten) + morr_arr(i,j,k,MORRInd::faltndnr) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::qcsten) = morr_arr(i,j,k,MORRInd::qcsten) + morr_arr(i,j,k,MORRInd::faltndc) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::nc3dten) = morr_arr(i,j,k,MORRInd::nc3dten) + morr_arr(i,j,k,MORRInd::faltndnc) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::qgsten) = morr_arr(i,j,k,MORRInd::qgsten) + morr_arr(i,j,k,MORRInd::faltndg) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                morr_arr(i,j,k,MORRInd::ng3dten) = morr_arr(i,j,k,MORRInd::ng3dten) + morr_arr(i,j,k,MORRInd::faltndng) / nstep / morr_arr(i,j,k,MORRInd::rho);
-                // Update temporary working variables
-                morr_arr(i,j,k,MORRInd::dumr) = morr_arr(i,j,k,MORRInd::dumr) + morr_arr(i,j,k,MORRInd::faltndr) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumi) = morr_arr(i,j,k,MORRInd::dumi) + morr_arr(i,j,k,MORRInd::faltndi) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumfni) = morr_arr(i,j,k,MORRInd::dumfni) + morr_arr(i,j,k,MORRInd::faltndni) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumqs) = morr_arr(i,j,k,MORRInd::dumqs) + morr_arr(i,j,k,MORRInd::faltnds) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumfns) = morr_arr(i,j,k,MORRInd::dumfns) + morr_arr(i,j,k,MORRInd::faltndns) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumfnr) = morr_arr(i,j,k,MORRInd::dumfnr) + morr_arr(i,j,k,MORRInd::faltndnr) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumc) = morr_arr(i,j,k,MORRInd::dumc) + morr_arr(i,j,k,MORRInd::faltndc) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumfnc) = morr_arr(i,j,k,MORRInd::dumfnc) + morr_arr(i,j,k,MORRInd::faltndnc) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumg) = morr_arr(i,j,k,MORRInd::dumg) + morr_arr(i,j,k,MORRInd::faltndg) * dt / nstep;
-                morr_arr(i,j,k,MORRInd::dumfng) = morr_arr(i,j,k,MORRInd::dumfng) + morr_arr(i,j,k,MORRInd::faltndng) * dt / nstep;
+                  // Add fallout terms to Eulerian tendencies (positive here, as mass flows in from above)
+                  const Real faltnd = (above[n] - falout) / dzq;
+                  morr_arr(i,j,k,ten[n]) = morr_arr(i,j,k,ten[n]) + faltnd / nstep / rho;
+                  // Update temporary working variables
+                  morr_arr(i,j,k,qty[n]) = morr_arr(i,j,k,qty[n]) + faltnd * dt / nstep;
+                  above[n] = falout;
+                }
               }
+
               // Get precipitation and snowfall accumulation during the time step
               // Factor of 1000 converts from m to mm, but division by density
               // of liquid water cancels this factor of 1000
-              int kts=klo;
-              morr_arr(i,j,klo,MORRInd::precrt) += (morr_arr(i,j,kts,MORRInd::faloutr) + morr_arr(i,j,kts,MORRInd::faloutc) + morr_arr(i,j,kts,MORRInd::falouts) +
-                         morr_arr(i,j,kts,MORRInd::falouti) + morr_arr(i,j,kts,MORRInd::faloutg)) * dt / nstep;
-              morr_arr(i,j,klo,MORRInd::snowrt) += (morr_arr(i,j,kts,MORRInd::falouts) + morr_arr(i,j,kts,MORRInd::falouti) + morr_arr(i,j,kts,MORRInd::faloutg)) * dt / nstep;
+              const Real faloutc = above[MorrSed::qc];
+              const Real falouti = above[MorrSed::qi];
+              const Real faloutr = above[MorrSed::qr];
+              const Real falouts = above[MorrSed::qs];
+              const Real faloutg = above[MorrSed::qg];
+              morr_arr(i,j,klo,MORRInd::precrt) += (faloutr + faloutc + falouts + falouti + faloutg) * dt / nstep;
+              morr_arr(i,j,klo,MORRInd::snowrt) += (falouts + falouti + faloutg) * dt / nstep;
 
               // Added 7/13/13
-              morr_arr(i,j,klo,MORRInd::snowprt) += (morr_arr(i,j,kts,MORRInd::falouti) + morr_arr(i,j,kts,MORRInd::falouts)) * dt / nstep;
-              morr_arr(i,j,klo,MORRInd::grplprt) += morr_arr(i,j,kts,MORRInd::faloutg) * dt / nstep;
-              morr_arr(i,j,klo,MORRInd::rainonlyprt) += morr_arr(i,j,kts,MORRInd::faloutr) * dt / nstep;
-              morr_arr(i,j,klo,MORRInd::snowonlyprt) += morr_arr(i,j,kts,MORRInd::falouts) * dt / nstep;
+              morr_arr(i,j,klo,MORRInd::snowprt) += (falouti + falouts) * dt / nstep;
+              morr_arr(i,j,klo,MORRInd::grplprt) += faloutg * dt / nstep;
+              morr_arr(i,j,klo,MORRInd::rainonlyprt) += faloutr * dt / nstep;
+              morr_arr(i,j,klo,MORRInd::snowonlyprt) += falouts * dt / nstep;
             }
+          });
+          BL_PROFILE_VAR_STOP(prof_sed);
 
-            for(int k=klo; k<=khi; k++) {
+          BL_PROFILE_VAR("Morrison::update", prof_update);
+          ParallelFor( box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+          {
+            if (ltrue_arr(i,j,0) != 0) {
               Real evs;                // EVS: Saturation vapor pressure
               Real eis;                // EIS: Ice saturation vapor pressure
               Real qvs;                // QVS: Saturation mixing ratio
@@ -3299,7 +3279,6 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                 morr_arr(i,j,k,MORRInd::nc3d) =
                     ndcnst_to_number_mixing_ratio(m_ndcnst, rho_arr(i,j,k));
               }
-            }
 
             }/* else {
               goto label_400;
@@ -3308,7 +3287,6 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
             //End of _micro
 
           if(use_morr_cpp_answer) {
-              for (int k=klo; k<=khi; k++) {
                   // Transfer 1D variables back to 3D arrays
                   qcl_arr(i,j,k) = morr_arr(i,j,k,MORRInd::qc3d);
                   qci_arr(i,j,k) = morr_arr(i,j,k,MORRInd::qi3d);
@@ -3333,14 +3311,18 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
                   graupel_accum_arr(i,j,k) = graupel_accum_arr(i,j,k) + morr_arr(i,j,k,MORRInd::grplprt);
                   */
 
+            } // cpp
+          });
+
+          ParallelFor( boxD, [=] AMREX_GPU_DEVICE (int i, int j, int )
+          {
+            if(use_morr_cpp_answer) {
                   rainncv_arr(i,j,0) = morr_arr(i,j,klo,MORRInd::precrt);
                   snowncv_arr(i,j,0) = morr_arr(i,j,klo,MORRInd::snowprt);
                   graupelncv_arr(i,j,0) = morr_arr(i,j,klo,MORRInd::grplprt);
                   sr_arr(i,j,0) = morr_arr(i,j,klo,MORRInd::snowrt) / (morr_arr(i,j,klo,MORRInd::precrt) + Real(1.e-12));
-              } // k
 
               // Update precipitation accumulation variables
-              // These are outside the k-loop in the original code
               if (klo == dom_klo) {
                   // Each species alone, and the total, which also holds the cloud water
                   // and cloud ice that fell out
@@ -3352,6 +3334,7 @@ Real ndcnst_to_number_mixing_ratio (const Real ndcnst, const Real rho_erf) noexc
 
             } // cpp
          });
+          BL_PROFILE_VAR_STOP(prof_update);
 
           }
 

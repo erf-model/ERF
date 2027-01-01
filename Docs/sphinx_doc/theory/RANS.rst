@@ -191,6 +191,81 @@ with :math:`k^{1/2}` recovered from ``diss``, which the same kernel writes,
 and the unit test ``RANSClosure.StrainMagnitudeForTheCap`` pins :math:`S`
 on simple shear and plane strain.
 
+Long-tail stable mixing
+-----------------------
+
+In a stable layer the closure's :math:`k` can fall to the floor above the
+surface layer, and with it :math:`\nu_t`, while the gradient Richardson number
+stays near the critical value. With :cpp:`erf.rans_long_tail_length =`
+:math:`\lambda` (off by default) the eddy viscosity and diffusivity are raised
+in stable cells to at least those of the long-tail stability functions of the
+ECMWF model (Beljaars and Viterbo 1998; IFS documentation Part IV, Cy50r1,
+Eqs. 3.55 and 3.57),
+
+.. math::
+
+   \frac{1}{l} = \frac{1}{\kappa z} + \frac{1}{\lambda}, \qquad
+   Ri = \frac{N^2}{S^2}, \qquad
+   K_m = \frac{l^2 S}{1 + 2 b\, Ri / \sqrt{1 + d\, Ri}}, \qquad
+   K_h = \frac{l^2 S}{1 + 2 b\, Ri \sqrt{1 + d\, Ri}},
+
+.. math::
+
+   \nu_t \leftarrow \max(\nu_t, K_m), \qquad
+   \nu_t' \leftarrow \max(\nu_t', K_h), \qquad b = 5,\ d = 1,
+
+with :math:`z` the wall distance, :math:`N^2` the buoyancy frequency of the
+closure and :math:`S = \sqrt{2 S_{ij} S_{ij}}` the strain magnitude of the
+realizability cap (with the log-consistent vertical shear when
+:cpp:`erf.rans_shear_stencil = log_law`). :math:`N^2` is the closure's dry
+value, :math:`(g/\theta_0)\,\partial\theta/\partial z`, without a moisture
+correction. :math:`K_m` and :math:`K_h` are zero unless :math:`N^2 > 0` and
+:math:`S > 0`. The length uses :math:`\kappa z` with the plain wall distance,
+as the ECMWF form does, while the closure's geometric length uses
+:math:`\kappa (z + z_0)`; the two differ only in the first cells above rough
+ground, where the closure's :math:`\nu_t` is the larger.
+
+The maximum is taken after the realizability cap, so with both options on
+:math:`\nu_t` can exceed :math:`C_r k / S` in stable cells; ``cap_ratio``
+describes the value before the long tail. The option needs
+:cpp:`erf.rans_consistent_diffusivities = true`, so that the heat, scalar and
+moisture diffusivities all follow the raised :math:`\nu_t'`; without it the
+scalars would follow :math:`\nu_t / Sc_t` and be mixed up to ten times more
+than heat at :math:`Ri = 10`. The eddy viscosity is one value, so the
+horizontal momentum diffusivity is raised with the vertical one (the ECMWF
+model raises only vertical mixing), as in kynema-sgf's KLAxell.
+
+The shear production of :math:`k` uses the raised :math:`\nu_t` and its
+buoyancy production the heat flux of the raised :math:`\nu_t'`, while the
+dissipation keeps the closure's length. The long tail therefore feeds
+:math:`k`: the net production :math:`l^2 S^3 (f_m - Ri\, f_h)` stays positive
+up to :math:`Ri` of order 100, so :math:`k` grows from its floor and the
+closure's :math:`c_\mu k^{1/2} l` can take over from :math:`K_m`. The
+steady state is then not simply :math:`K_m` in stable cells. kynema-sgf's
+KLAxell treats the :math:`k` equation the same way.
+
+**Why.** Unlike the :math:`k`-:math:`l` closure, :math:`K_m` and :math:`K_h`
+do not vanish where :math:`k` does, nor at a critical Richardson number:
+:math:`f_m` decays as :math:`Ri^{-1/2}` and :math:`f_h` as :math:`Ri^{-3/2}`.
+In a stable precursor computed with the same closure in kynema-sgf, with
+:math:`\nu_t \to 0` above the surface layer, roll structures 2 to 4 km apart
+grew in a 7.7 km domain with e-folding times of 5 to 20 min; with
+:math:`\lambda = 30` m the resolved variance stayed at its initial level for
+5 h.
+
+**Cost.** The long-tail functions mix more than observed stable layers do;
+they deepen the stable layer and weaken a low-level jet (in that precursor the
+jet fell from 22.2 m/s at 392 m with the Ek and Mahrt (1991) functions to
+21.0 m/s at 600 m). The ECMWF model uses :math:`\lambda = 30` m in stable
+layers above the boundary layer for this reason.
+
+``lt_N2`` and ``lt_shear`` in a plotfile are :math:`N^2` and :math:`S` as the
+mixing used them. The unit tests ``LongTailMixing.*`` pin the functions to
+the published coefficients, and the regression test
+``RANS_Stable_ABL_Flat_LongTail`` pins ``Kmv`` and ``Khv`` of the stable flat
+case to :math:`\rho \max(c_\mu k^{1/2} l, K_m)` and
+:math:`\rho \max(c_\mu' k^{1/2} l, K_h)` cell by cell.
+
 Transport equation for :math:`k`
 --------------------------------
 

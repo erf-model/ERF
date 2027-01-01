@@ -72,15 +72,16 @@ def main(argv):
     a = ap.parse_args(argv)
 
     rows = read_log(a.log)
-    if not rows or any(len(r) != 4 for r in rows):
-        print("FAIL: %s has no data rows, or a row without 4 columns" % a.log)
+    # time Ea_pot Ea_kin Ea_tot, then P_heat, p_mean and dps_dt, which this check does not use
+    if not rows or any(len(r) < 4 for r in rows):
+        print("FAIL: %s has no data rows, or a row with fewer than 4 columns" % a.log)
         return 1
     ok = True
 
     for pair in a.pairs:
         plotfile, row = pair.rsplit(":", 1)
         row = int(row)
-        t, lpot, lkin, ltot = rows[row - 1 if row > 0 else row]
+        t, lpot, lkin, ltot = rows[row - 1 if row > 0 else row][:4]
         pot, kin = plotfile_energy(plotfile)
         for name, logged, ref in (("Ea_pot", lpot, pot), ("Ea_kin", lkin, kin)):
             rel = abs(logged - ref) / abs(ref) if ref != 0.0 else abs(logged)

@@ -401,6 +401,30 @@ void ERF::init_phys_bcs (bool& read_prim_theta)
     f("yhi", Orientation(Direction::y,Orientation::high));
     f("zlo", Orientation(Direction::z,Orientation::low));
     f("zhi", Orientation(Direction::z,Orientation::high));
+
+    // Gravity and periodic z are incompatible: the hydrostatic base state falls with height and
+    // cannot be periodic, so the bottom and top of the domain would meet across a jump of the
+    // whole column's hydrostatic pressure
+    if (geom[0].isPeriodic(2) && solverChoice.gravity != Real(0)) {
+        Abort("A domain that is periodic in z needs erf.use_gravity = false: the hydrostatic "
+              "base state cannot be periodic in z");
+    }
+
+    // The acoustic substeps' implicit vertical solve holds w fixed at the bottom and top faces, so
+    // a fully compressible level that the dycore would otherwise treat as periodic in z must be
+    // advanced without them (see SolverChoice::dycore_periodic_z).  On a mesh that keeps its
+    // walls in z (terrain, stretched dz, immersed buildings) the substeps are allowed as before.
+    if (geom[0].isPeriodic(2) && solverChoice.periodic_z_mesh()) {
+        for (int lev = 0; lev <= max_level; ++lev) {
+            if (solverChoice.compressibility_type[lev] == CompressibilityType::FullyCompressible &&
+                solverChoice.timestepping_type[lev] != TimesteppingType::RK3_NoSubstepping) {
+                Abort("A fully compressible level that is periodic in z needs "
+                      "erf.timestepping_type = RK3_NoSubstepping; level " +
+                      std::to_string(lev) + " uses " +
+                      amrex::getEnumNameString(solverChoice.timestepping_type[lev]));
+            }
+        }
+    }
 }
 
 /**
