@@ -181,7 +181,17 @@ solve_with_EB_mlmg (int lev, Vector<MultiFab>& rhs, Vector<MultiFab>& phi,
 
     mlmg.solve(GetVecOfPtrs(phi), GetVecOfConstPtrs(rhs), reltol, abstol);
 
-    mlmg.getFluxes(GetVecOfArrOfPtrs(fluxes));
+    // The operator (MLEBABecLap) takes the gradient on a cut face at the face centroid, and
+    // compute_divergence treats the face values as centroid values (already_on_centroids).
+    // The correction must use the same gradient, or div(u) is not removed in cut cells.
+    // erf.eb_proj_flux_at_centroid = 0 restores the old face-center gradient.
+    {
+        int flux_at_centroid = 1;
+        ParmParse pp("erf");
+        pp.query("eb_proj_flux_at_centroid", flux_at_centroid);
+        mlmg.getFluxes(GetVecOfArrOfPtrs(fluxes),
+                       flux_at_centroid ? MLMG::Location::FaceCentroid : MLMG::Location::FaceCenter);
+    }
 
     // The fluxes carry b = -beta: divide it out, so that they are the gradient of phi on every
     // face as with b = -1 (FillZeroAreaFaceFluxes below fills the gradient itself)
