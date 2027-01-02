@@ -182,13 +182,9 @@
                     MultiFab::Copy(dUdt_tmp, S_rhs[IntVars::cons], start_comp, start_comp, num_comp, 0);
                 }
             }
-            // Redistribute only the slow-variable components, in as few contiguous ranges as
-            // possible: RhoKE (with TKE), the scalars (if transported), and the moisture
-            // variables up to nvars.  This is one range unless an untransported scalar lies
-            // between RhoKE and the moisture variables.  The scalar is then skipped, not
-            // redistributed as zero input: state redistribution of zero input is not zero
-            // (it merges the state of small cells with their neighbors), and S_rhs of the
-            // skipped components is left untouched.
+            // Redistribute only the evolved slow variables (RhoKE, scalars, moisture), in
+            // contiguous ranges.  A scalar that is not transported is skipped, not redistributed
+            // as zero input, which would still change it near cut cells.
             Vector<std::pair<int,int>> redist_ranges; // (first component, one past the last)
             for (int ivar(RhoKE_comp); ivar<= RhoQ1_comp; ++ivar)
             {
