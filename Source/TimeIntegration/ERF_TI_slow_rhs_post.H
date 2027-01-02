@@ -144,14 +144,19 @@
 
         // Apply state redistribution for cons states
 
-        if (solverChoice.terrain_type == TerrainType::EB)
+        // The slow variables evolved here, as in erf_slow_rhs_post: a passive scalar that
+        // is not transported stays frozen, so it is not redistributed either.
+        Vector<int> is_valid_slow_var; is_valid_slow_var.resize(RhoQ1_comp+1,0);
+        if (solverChoice.turbChoice[level].use_tke) {is_valid_slow_var[    RhoKE_comp] = 1;}
+        if (solverChoice.transport_scalar)          {is_valid_slow_var[RhoScalar_comp] = 1;}
+        if (solverChoice.moisture_type != MoistureType::None) {
+            is_valid_slow_var[RhoQ1_comp] = 1;
+        }
+        const bool any_slow_var = std::any_of(is_valid_slow_var.begin(), is_valid_slow_var.end(),
+                                              [] (int v) { return v != 0; });
+
+        if (solverChoice.terrain_type == TerrainType::EB && any_slow_var)
         {
-            Vector<int> is_valid_slow_var; is_valid_slow_var.resize(RhoQ1_comp+1,0);
-            if (solverChoice.turbChoice[level].use_tke) {is_valid_slow_var[    RhoKE_comp] = 1;}
-                                                         is_valid_slow_var[RhoScalar_comp] = 1;
-            if (solverChoice.moisture_type != MoistureType::None) {
-                is_valid_slow_var[RhoQ1_comp] = 1;
-            }
             const int num_comp_total = S_rhs[IntVars::cons].nComp();
             const int num_grow       = S_rhs[IntVars::cons].nGrow();
             const int nvars          = S_data[IntVars::cons].nComp();
@@ -177,25 +182,46 @@
                     MultiFab::Copy(dUdt_tmp, S_rhs[IntVars::cons], start_comp, start_comp, num_comp, 0);
                 }
             }
-            // The slow variables are one contiguous range: RhoKE (only with TKE), the scalars,
-            // and the moisture variables up to nvars.  Redistribute only that range; the other
-            // components of dUdt_tmp are zero and their S_rhs entries are not used below.
-            const int redist_scomp = solverChoice.turbChoice[level].use_tke ? RhoKE_comp : RhoScalar_comp;
-            const int redist_ecomp = (solverChoice.moisture_type != MoistureType::None) ? nvars : RhoQ1_comp;
-            const int redist_ncomp = redist_ecomp - redist_scomp;
-            AMREX_ALWAYS_ASSERT(redist_ncomp > 0 && redist_ecomp <= num_comp_total);
-
-            // redistribute_term fills the interior and periodic ghost cells; setDomainBndry
-            // touches only ghost cells outside the (periodically extended) domain, so the
-            // two do not overlap and no FillBoundary is needed here.
-            dUdt_tmp.setDomainBndry(bogus_large_value_d, redist_scomp, redist_ncomp, fine_geom);
+            // Redistribute only the slow-variable components, in as few contiguous ranges as
+            // possible: RhoKE (with TKE), the scalars (if transported), and the moisture
+            // variables up to nvars.  This is one range unless an untransported scalar lies
+            // between RhoKE and the moisture variables.  The scalar is then skipped, not
+            // redistributed as zero input: state redistribution of zero input is not zero
+            // (it merges the state of small cells with their neighbors), and S_rhs of the
+            // skipped components is left untouched.
+            Vector<std::pair<int,int>> redist_ranges; // (first component, one past the last)
+            for (int ivar(RhoKE_comp); ivar<= RhoQ1_comp; ++ivar)
+            {
+                if (is_valid_slow_var[ivar])
+                {
+                    const int ecomp = (ivar == RhoQ1_comp)     ? nvars
+                                    : (ivar == RhoScalar_comp) ? ivar + NSCALARS
+                                                               : ivar + 1;
+                    if (!redist_ranges.empty() && redist_ranges.back().second == ivar) {
+                        redist_ranges.back().second = ecomp;
+                    } else {
+                        redist_ranges.emplace_back(ivar, ecomp);
+                    }
+                }
+            }
 
             const BCRec* bc_ptr_d = domain_bcs_type_d.data();
 
-            // Update S_rhs by Redistribution, for the slow-variable components only.
-            redistribute_term ( redist_ncomp, fine_geom, S_rhs[IntVars::cons], dUdt_tmp,
-                                S_old[IntVars::cons], EBFactory(level), bc_ptr_d, slow_dt,
-                                -1, redist_scomp);
+            for (auto const& [redist_scomp, redist_ecomp] : redist_ranges)
+            {
+                const int redist_ncomp = redist_ecomp - redist_scomp;
+                AMREX_ALWAYS_ASSERT(redist_ncomp > 0 && redist_ecomp <= num_comp_total);
+
+                // redistribute_term fills the interior and periodic ghost cells; setDomainBndry
+                // touches only ghost cells outside the (periodically extended) domain, so the
+                // two do not overlap and no FillBoundary is needed here.
+                dUdt_tmp.setDomainBndry(bogus_large_value_d, redist_scomp, redist_ncomp, fine_geom);
+
+                // Update S_rhs by Redistribution, for these components only.
+                redistribute_term ( redist_ncomp, fine_geom, S_rhs[IntVars::cons], dUdt_tmp,
+                                    S_old[IntVars::cons], EBFactory(level), bc_ptr_d, slow_dt,
+                                    -1, redist_scomp);
+            }
 
             // Update state using the updated S_rhs. (NOTE: redistribute_term returns RHS not state variables.)
             //
