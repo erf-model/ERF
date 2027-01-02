@@ -24,6 +24,8 @@
  * \param bc Boundary conditions for the state components.
  * \param dt Time-step size used by the redistribution operator.
  * \param igrid Optional ERF integer-variable index for staggered grids; -1 means cell-centered.
+ * \param scomp First component of result, result_tmp, state and bc to redistribute;
+ *              components [scomp, scomp+ncomp) are processed and the others are untouched.
  */
 template <typename EBFactType>
 void redistribute_term (int ncomp,
@@ -34,6 +36,7 @@ void redistribute_term (int ncomp,
                         EBFactType const& ebfact,
                         amrex::BCRec const* bc,
                         double dt,
-                        int const igrid = -1);
+                        int const igrid = -1,
+                        int const scomp = 0);
 
 #endif

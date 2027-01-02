@@ -144,14 +144,18 @@
 
         // Apply state redistribution for cons states
 
-        if (solverChoice.terrain_type == TerrainType::EB)
+        // The slow variables evolved by erf_slow_rhs_post
+        Vector<int> is_valid_slow_var; is_valid_slow_var.resize(RhoQ1_comp+1,0);
+        if (solverChoice.turbChoice[level].use_tke) {is_valid_slow_var[    RhoKE_comp] = 1;}
+        if (solverChoice.transport_scalar)          {is_valid_slow_var[RhoScalar_comp] = 1;}
+        if (solverChoice.moisture_type != MoistureType::None) {
+            is_valid_slow_var[RhoQ1_comp] = 1;
+        }
+        const bool any_slow_var = std::any_of(is_valid_slow_var.begin(), is_valid_slow_var.end(),
+                                              [] (int v) { return v != 0; });
+
+        if (solverChoice.terrain_type == TerrainType::EB && any_slow_var)
         {
-            Vector<int> is_valid_slow_var; is_valid_slow_var.resize(RhoQ1_comp+1,0);
-            if (solverChoice.turbChoice[level].use_tke) {is_valid_slow_var[    RhoKE_comp] = 1;}
-                                                         is_valid_slow_var[RhoScalar_comp] = 1;
-            if (solverChoice.moisture_type != MoistureType::None) {
-                is_valid_slow_var[RhoQ1_comp] = 1;
-            }
             const int num_comp_total = S_rhs[IntVars::cons].nComp();
             const int num_grow       = S_rhs[IntVars::cons].nGrow();
             const int nvars          = S_data[IntVars::cons].nComp();
@@ -177,16 +181,39 @@
                     MultiFab::Copy(dUdt_tmp, S_rhs[IntVars::cons], start_comp, start_comp, num_comp, 0);
                 }
             }
-            dUdt_tmp.FillBoundary(fine_geom.periodicity());
-            dUdt_tmp.setDomainBndry(bogus_large_value_d, 0, num_comp_total, fine_geom);
+            // Redistribute only the evolved slow variables, in contiguous ranges.  An untransported
+            // scalar is skipped: redistributing zero input would still change it near cut cells.
+            Vector<std::pair<int,int>> redist_ranges; // (first component, one past the last)
+            for (int ivar(RhoKE_comp); ivar<= RhoQ1_comp; ++ivar)
+            {
+                if (is_valid_slow_var[ivar])
+                {
+                    const int ecomp = (ivar == RhoQ1_comp)     ? nvars
+                                    : (ivar == RhoScalar_comp) ? ivar + NSCALARS
+                                                               : ivar + 1;
+                    if (!redist_ranges.empty() && redist_ranges.back().second == ivar) {
+                        redist_ranges.back().second = ecomp;
+                    } else {
+                        redist_ranges.emplace_back(ivar, ecomp);
+                    }
+                }
+            }
 
             const BCRec* bc_ptr_d = domain_bcs_type_d.data();
 
-            // Update S_rhs by Redistribution.
-            // To-do: Currently, redistributing all the scalar variables.
-            //        This needs to be redistributed only for num_comp variables starting from ivar, for efficiency.
-            redistribute_term ( num_comp_total, fine_geom, S_rhs[IntVars::cons], dUdt_tmp,
-                                S_old[IntVars::cons], EBFactory(level), bc_ptr_d, slow_dt);
+            for (auto const& [redist_scomp, redist_ecomp] : redist_ranges)
+            {
+                const int redist_ncomp = redist_ecomp - redist_scomp;
+                AMREX_ALWAYS_ASSERT(redist_ncomp > 0 && redist_ecomp <= num_comp_total);
+
+                // redistribute_term does the FillBoundary; setDomainBndry only touches non-periodic ghosts
+                dUdt_tmp.setDomainBndry(bogus_large_value_d, redist_scomp, redist_ncomp, fine_geom);
+
+                // Update S_rhs by Redistribution
+                redistribute_term ( redist_ncomp, fine_geom, S_rhs[IntVars::cons], dUdt_tmp,
+                                    S_old[IntVars::cons], EBFactory(level), bc_ptr_d, slow_dt,
+                                    -1, redist_scomp);
+            }
 
             // Update state using the updated S_rhs. (NOTE: redistribute_term returns RHS not state variables.)
             //
