@@ -144,8 +144,7 @@
 
         // Apply state redistribution for cons states
 
-        // The slow variables evolved here, as in erf_slow_rhs_post: a passive scalar that
-        // is not transported stays frozen, so it is not redistributed either.
+        // The slow variables evolved by erf_slow_rhs_post
         Vector<int> is_valid_slow_var; is_valid_slow_var.resize(RhoQ1_comp+1,0);
         if (solverChoice.turbChoice[level].use_tke) {is_valid_slow_var[    RhoKE_comp] = 1;}
         if (solverChoice.transport_scalar)          {is_valid_slow_var[RhoScalar_comp] = 1;}
@@ -182,9 +181,8 @@
                     MultiFab::Copy(dUdt_tmp, S_rhs[IntVars::cons], start_comp, start_comp, num_comp, 0);
                 }
             }
-            // Redistribute only the evolved slow variables (RhoKE, scalars, moisture), in
-            // contiguous ranges.  A scalar that is not transported is skipped, not redistributed
-            // as zero input, which would still change it near cut cells.
+            // Redistribute only the evolved slow variables, in contiguous ranges.  An untransported
+            // scalar is skipped: redistributing zero input would still change it near cut cells.
             Vector<std::pair<int,int>> redist_ranges; // (first component, one past the last)
             for (int ivar(RhoKE_comp); ivar<= RhoQ1_comp; ++ivar)
             {
@@ -208,12 +206,10 @@
                 const int redist_ncomp = redist_ecomp - redist_scomp;
                 AMREX_ALWAYS_ASSERT(redist_ncomp > 0 && redist_ecomp <= num_comp_total);
 
-                // redistribute_term fills the interior and periodic ghost cells; setDomainBndry
-                // touches only ghost cells outside the (periodically extended) domain, so the
-                // two do not overlap and no FillBoundary is needed here.
+                // redistribute_term does the FillBoundary; setDomainBndry only touches non-periodic ghosts
                 dUdt_tmp.setDomainBndry(bogus_large_value_d, redist_scomp, redist_ncomp, fine_geom);
 
-                // Update S_rhs by Redistribution, for these components only.
+                // Update S_rhs by Redistribution
                 redistribute_term ( redist_ncomp, fine_geom, S_rhs[IntVars::cons], dUdt_tmp,
                                     S_old[IntVars::cons], EBFactory(level), bc_ptr_d, slow_dt,
                                     -1, redist_scomp);

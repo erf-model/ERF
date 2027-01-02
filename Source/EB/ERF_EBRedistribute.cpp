@@ -59,7 +59,7 @@ redistribute_term ( int ncomp,
         bool is_regular = (flagfab.getType(amrex::grow(bx,4)) == FabType::regular);
         bool is_covered = (flagfab.getType(bx) == FabType::covered);
 
-        // Component-shifted views: component 0 of each is component scomp of the MultiFab
+        // Views starting at component scomp
         Array4<Real> out = result.array(mfi, scomp);
         Array4<Real> in  = result_tmp.array(mfi, scomp);
 
