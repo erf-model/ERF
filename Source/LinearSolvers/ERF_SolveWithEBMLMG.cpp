@@ -144,9 +144,54 @@ solve_with_EB_mlmg (int lev, Vector<MultiFab>& rhs, Vector<MultiFab>& phi,
     // Stop the bottom solve well below the tolerance of the solve itself instead.
     mlmg.setBottomToleranceAbs(Real(1.e-4) * abstol);
 
+    // Options for EB geometries that the geometric hierarchy cannot coarsen (e.g. gaps between
+    // buildings narrower than a coarse cell leave MLMG with the finest level only, so the
+    // bottom solver does all of the work):
+    //   erf.eb_mg_bottom_maxiter : iteration limit of the bottom solver (AMReX default 200)
+    //   erf.eb_mg_type           : geometric (default), algebraic (AlgMG on the whole level,
+    //                              built from the matrix, so independent of the EB coarsening)
+    //                              or hybrid (geometric, switching to algebraic if it stalls)
+    //   erf.eb_mg_bottom_solver  : default, bicgstab, cg, smoother, algmg or hypre
+    {
+        ParmParse pp("erf");
+        int bottom_maxiter = 0;
+        if (pp.query("eb_mg_bottom_maxiter", bottom_maxiter) && bottom_maxiter > 0) {
+            mlmg.setBottomMaxIter(bottom_maxiter);
+        }
+        std::string mg_type;
+        if (pp.query("eb_mg_type", mg_type)) {
+            if      (mg_type == "geometric") { mlmg.setMultigridType(MultigridType::geometric); }
+            else if (mg_type == "algebraic") { mlmg.setMultigridType(MultigridType::algebraic); }
+            else if (mg_type == "hybrid")    { mlmg.setMultigridType(MultigridType::hybrid); }
+            else { Abort("erf.eb_mg_type must be geometric, algebraic or hybrid"); }
+        }
+        std::string bottom;
+        if (pp.query("eb_mg_bottom_solver", bottom)) {
+            if      (bottom == "default")  { mlmg.setBottomSolver(BottomSolver::Default); }
+            else if (bottom == "bicgstab") { mlmg.setBottomSolver(BottomSolver::bicgstab); }
+            else if (bottom == "cg")       { mlmg.setBottomSolver(BottomSolver::cg); }
+            else if (bottom == "smoother") { mlmg.setBottomSolver(BottomSolver::smoother); }
+            else if (bottom == "algmg")    { mlmg.setBottomSolver(BottomSolver::algmg); }
+#ifdef AMREX_USE_HYPRE
+            else if (bottom == "hypre")    { mlmg.setBottomSolver(BottomSolver::hypre); }
+#endif
+            else { Abort("erf.eb_mg_bottom_solver: unknown or unavailable bottom solver " + bottom); }
+        }
+    }
+
     mlmg.solve(GetVecOfPtrs(phi), GetVecOfConstPtrs(rhs), reltol, abstol);
 
-    mlmg.getFluxes(GetVecOfArrOfPtrs(fluxes));
+    // The operator (MLEBABecLap) takes the gradient on a cut face at the face centroid, and
+    // compute_divergence treats the face values as centroid values (already_on_centroids).
+    // The correction must use the same gradient, or div(u) is not removed in cut cells.
+    // erf.eb_proj_flux_at_centroid = 0 restores the old face-center gradient.
+    {
+        int flux_at_centroid = 1;
+        ParmParse pp("erf");
+        pp.query("eb_proj_flux_at_centroid", flux_at_centroid);
+        mlmg.getFluxes(GetVecOfArrOfPtrs(fluxes),
+                       flux_at_centroid ? MLMG::Location::FaceCentroid : MLMG::Location::FaceCenter);
+    }
 
     // The fluxes carry b = -beta: divide it out, so that they are the gradient of phi on every
     // face as with b = -1 (FillZeroAreaFaceFluxes below fills the gradient itself)
